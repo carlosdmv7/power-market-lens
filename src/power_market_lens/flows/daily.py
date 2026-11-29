@@ -20,10 +20,10 @@ from prefect import flow, get_run_logger
 
 from power_market_lens.config import load_settings
 from power_market_lens.flows.tasks import (
-    dbt_build,
     load_household_prices,
     load_zones,
     raise_for_failed,
+    run_build,
     run_monitor,
     source_freshness,
     tomorrows_prices_built,
@@ -52,7 +52,9 @@ def daily_refresh(
     household_counts, household_failed = load_household_prices()
     counts |= household_counts
     failed += household_failed
-    dbt_build(settings.app_env)
+    # A failed build is recorded, not raised: what it did build is still
+    # monitored and checked for freshness, and the run fails at the end.
+    failed += run_build(settings.app_env)
     # The monitor reads the marts just built (ADR-008).
     failed += run_monitor()
     # After the build, so the marts are refreshed with whatever did arrive

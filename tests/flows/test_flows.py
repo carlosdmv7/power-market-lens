@@ -222,11 +222,19 @@ def test_one_failed_load_resets_after_a_success(wired, monkeypatch):
     assert "not attempted" not in str(raised.value)
 
 
-def test_a_failed_dbt_build_fails_the_flow(wired, monkeypatch):
-    monkeypatch.setattr(tasks, "run_dbt", lambda args: args == ["deps"])
+def test_a_failed_dbt_build_fails_the_flow_after_the_monitor_and_freshness(wired, monkeypatch):
+    # A failing test (a publisher gap not yet in the seed) fails `dbt build`.
+    # From 20 to 29 Nov 2026 that stopped the run before the monitor and the
+    # freshness check; now both still run, and the run fails at the end.
+    _, dbt_calls = wired
+    monkeypatch.setattr(tasks, "run_dbt", lambda args: dbt_calls.append(args) or args[0] != "build")
+    monitored = []
+    monkeypatch.setattr(tasks.monitor_job, "run", lambda con: monitored.append(True) or 0)
 
     with pytest.raises(RuntimeError, match="dbt build failed"):
         daily_refresh(zones=["ES"], trailing_days=1)
+    assert monitored == [True]
+    assert ["source", "freshness", "--target", "dev"] in dbt_calls
 
 
 def test_the_monitor_runs_after_the_build_on_the_marts(wired, monkeypatch):
