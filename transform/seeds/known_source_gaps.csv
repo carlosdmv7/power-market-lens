@@ -1,7 +1,20 @@
 model_name,bidding_zone_eic,zone_code,delivery_date_local,missing_local_hours,reason
+fct_day_ahead_price_hourly,10Y1001A1001A82H,DE-LU,2026-11-21,0-23,"Not published on ENTSO-E A44; 20 and 22 Nov are (checked 2026-11-29)"
+fct_day_ahead_price_hourly,10YFR-RTE------C,FR,2026-11-21,0-23,"Not published on ENTSO-E A44; 20 and 22 Nov are (checked 2026-11-29)"
+fct_day_ahead_price_hourly,10YNL----------L,NL,2026-11-21,0-23,"Not published on ENTSO-E A44; 20 and 22 Nov are (checked 2026-11-29)"
+fct_day_ahead_price_quarter_hourly,10Y1001A1001A82H,DE-LU,2026-11-21,0-23,"Not published on ENTSO-E A44; 20 and 22 Nov are (checked 2026-11-29)"
+fct_day_ahead_price_quarter_hourly,10YFR-RTE------C,FR,2026-11-21,0-23,"Not published on ENTSO-E A44; 20 and 22 Nov are (checked 2026-11-29)"
+fct_day_ahead_price_quarter_hourly,10YNL----------L,NL,2026-11-21,0-23,"Not published on ENTSO-E A44; 20 and 22 Nov are (checked 2026-11-29)"
 fct_generation_hourly,10YES-REE------0,ES,2025-04-28,13-23,Iberian blackout at 12:33 CEST; ENTSO-E A75 has no generation after it
 fct_generation_hourly,10YES-REE------0,ES,2025-04-29,0-23,Iberian blackout recovery; ENTSO-E A75 publishes no generation for the day
 fct_generation_hourly,10YFR-RTE------C,FR,2025-10-25,14,Not published on ENTSO-E A75 (checked 2026-10-26)
 fct_generation_hourly,10YFR-RTE------C,FR,2025-12-10,16-18,Not published on ENTSO-E A75 (checked 2026-10-26)
 fct_generation_hourly,10YFR-RTE------C,FR,2026-01-01,1-23,Not published on ENTSO-E A75 (checked 2026-10-26)
 fct_generation_hourly,10YFR-RTE------C,FR,2026-01-02,0-1,Not published on ENTSO-E A75 (checked 2026-10-26)
+fct_generation_hourly,10Y1001A1001A73I,IT-NORD,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_generation_hourly,10Y1001A1001A70O,IT-CNOR,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_generation_hourly,10Y1001A1001A71M,IT-CSUD,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_generation_hourly,10Y1001A1001A788,IT-SUD,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_generation_hourly,10Y1001C--00096J,IT-CALA,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_generation_hourly,10Y1001A1001A75E,IT-SICI,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_generation_hourly,10Y1001A1001A74G,IT-SARD,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
