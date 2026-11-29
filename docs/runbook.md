@@ -51,9 +51,12 @@ A healthy daily run takes 7 to 23 minutes. A timeout means requests were
 hanging. Check the log for which load was running, and whether ENTSO-E is
 answering at all. The next scheduled attempt retries by itself.
 
-### `dbt build failed on target prod`
+### `dbt build failed: a model or a test`
 
-Find the failing node in the log (`grep "FAIL "`) or in `run_results.json`.
+The run went on to the monitor and the freshness check, then failed. Models
+downstream of a failed test were not rebuilt (since 27 Nov 2026 a generation
+gap kept the mix mart stale), so act within a day. Find the failing node in
+the log (`grep "FAIL "`) or in `run_results.json`.
 
 - **`complete_local_days_*`**: a local day is missing hours. Re-request that
   zone and day from ENTSO-E before deciding anything. If the publisher does

@@ -198,6 +198,21 @@ def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
 
 
 MONITOR_KEY = "monitor/system_conditions"
+BUILD_KEY = "dbt/build"
+# Steps after the loads that are recorded like a failed load, not raised.
+STEP_KEYS = (BUILD_KEY, MONITOR_KEY)
+
+
+def run_build(target: str) -> list[str]:
+    """`dbt build`, with the loads' rule: a failure is recorded, not raised.
+
+    A failed test leaves the models it guards unbuilt downstream, but every
+    other mart is built. Raising here used to stop the run before the monitor
+    and the source freshness check: from 20 to 29 November 2026 a known
+    publisher gap failed a completeness test, and for nine days neither ran.
+    """
+    state = dbt_build(target, return_state=True)
+    return [] if state.is_completed() else [BUILD_KEY]
 
 
 @task(task_run_name="assess system conditions")
@@ -219,7 +234,7 @@ def raise_for_failed(failed: list[str]) -> None:
     if not failed:
         return
     skipped = [key for key in failed if key.endswith("(skipped)")]
-    attempted = [key for key in failed if key not in skipped and key != MONITOR_KEY]
+    attempted = [key for key in failed if key not in skipped and key not in STEP_KEYS]
     parts = []
     if attempted:
         parts.append(
@@ -232,6 +247,11 @@ def raise_for_failed(failed: list[str]) -> None:
         )
     if attempted or skipped:
         parts.append("dbt was built on the loads that succeeded.")
+    if BUILD_KEY in failed:
+        parts.append(
+            "dbt build failed: a model or a test (see the dbt output above). The models "
+            "it could build were built, and the monitor and the freshness check still ran."
+        )
     if MONITOR_KEY in failed:
         parts.append(
             "The monitor of unusual system conditions failed (see its task log); "
