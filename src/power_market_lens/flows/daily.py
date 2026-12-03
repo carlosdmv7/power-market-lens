@@ -55,8 +55,8 @@ def daily_refresh(
     # A failed build is recorded, not raised: what it did build is still
     # monitored and checked for freshness, and the run fails at the end.
     failed += run_build(settings.app_env)
-    # The monitor reads the marts just built (ADR-008).
-    failed += run_monitor()
+    # The monitor reads the marts just built, then dbt tests its table (ADR-008).
+    failed += run_monitor(settings.app_env)
     # After the build, so the marts are refreshed with whatever did arrive
     # before a stale source fails the run.
     source_freshness(settings.app_env)
