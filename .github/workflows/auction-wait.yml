@@ -1,0 +1,59 @@
+name: Auction wait
+
+# Sleeps until the time the Pipeline asked for, then starts it (ADR-012).
+#
+# GitHub's scheduler fires few of the Pipeline's daily slots, and late; in
+# December 2026, one or two a day, the afternoon slot often starting the next
+# morning. A Pipeline run that ends before tomorrow's prices are out therefore
+# dispatches this workflow with the time of its next attempt
+# (power_market_lens.flows.handover). workflow_dispatch does not go through
+# the scheduler that drops runs, and is one of the two events the job token
+# may trigger. A job may last six hours: a longer wait sleeps as long as it
+# may, then dispatches this workflow again with the same target.
+#
+# Nothing here touches the warehouse: no secrets, no checkout.
+on:
+  workflow_dispatch:
+    inputs:
+      until:
+        description: When to start the Pipeline, UTC, e.g. 2026-12-13T12:15:00Z
+        required: true
+
+# A newer hand-over replaces a wait still sleeping: one waiter at a time.
+concurrency:
+  group: auction-wait
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  wait:
+    name: Wait until ${{ inputs.until }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      actions: write
+    steps:
+      - name: Sleep, then start the Pipeline (or hand over to another wait)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNTIL: ${{ inputs.until }}
+        run: |
+          set -euo pipefail
+          target=$(date -u -d "$UNTIL" +%s)  # fails on anything that is not a time
+          cap=$((330 * 60))                   # under the job's 350-minute timeout
+          wait=$(( target - $(date -u +%s) ))
+          if [ "$wait" -gt "$cap" ]; then
+            echo "Sleeping ${cap}s, then waiting again for the rest"
+            sleep "$cap"
+            gh workflow run auction-wait.yml --repo "$GITHUB_REPOSITORY" --ref main -f until="$UNTIL"
+            exit 0
+          fi
+          if [ "$wait" -gt 0 ]; then
+            echo "Sleeping ${wait}s"
+            sleep "$wait"
+          fi
+          gh workflow run pipeline.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f mode=daily -f skip_if_done=true

@@ -15,6 +15,9 @@ on:
   # A scheduled run passes --skip-if-done: the first attempt that finds
   # tomorrow's prices missing does the work, the others exit in seconds. That
   # also retries a late auction. A scheduled run targets main, in daily mode.
+  # In December 2026 GitHub fired one or two of the six slots a day, often the
+  # next morning, so a run that ends before the prices are out also schedules
+  # its own next attempt through the Auction wait workflow (ADR-012).
   schedule:
     - cron: "37 12-22/2 * * *"
   workflow_dispatch:
@@ -35,6 +38,12 @@ on:
           Zone codes separated by spaces, e.g. "NL PT" (backfill only; empty
           means all). Re-runs the zones a timed-out slice did not reach.
         required: false
+      skip_if_done:
+        description: >-
+          Daily only: exit in seconds when tomorrow's prices are already built,
+          like a scheduled attempt. Set by the Auction wait workflow (ADR-012).
+        type: boolean
+        default: false
 
 concurrency:
   group: pipeline
@@ -49,6 +58,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60  # backstop only: the working steps time out first
+    outputs:
+      next_attempt: ${{ steps.next.outputs.at }}
     env:
       APP_ENV: prod
       MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
@@ -100,13 +111,23 @@ jobs:
         timeout-minutes: 45
         env:
           EVENT: ${{ github.event_name }}
-        # A manual run always refreshes; only the scheduled attempts may skip.
+          SKIP_IF_DONE: ${{ inputs.skip_if_done || false }}
+        # A manual run always refreshes; scheduled attempts and the runs the
+        # Auction wait workflow starts may skip.
         run: |
-          if [ "$EVENT" = schedule ]; then
+          if [ "$EVENT" = schedule ] || [ "$SKIP_IF_DONE" = true ]; then
             uv run python -m power_market_lens.flows.daily --skip-if-done
           else
             uv run python -m power_market_lens.flows.daily
           fi
+
+      # Tomorrow's prices not built yet (the run came before the auction, or
+      # the auction is late): when to try again. Empty when nothing is needed.
+      - name: Decide the next attempt
+        id: next
+        if: (inputs.mode || 'daily') == 'daily'
+        timeout-minutes: 5
+        run: echo "at=$(uv run python -m power_market_lens.flows.handover)" >> "$GITHUB_OUTPUT"
 
       - name: Backfill
         if: inputs.mode == 'backfill'
@@ -144,6 +165,26 @@ jobs:
             transform/target/sources.json
           if-no-files-found: ignore
           retention-days: 30
+
+  # Schedules the next attempt itself (ADR-012): GitHub's scheduler fires few
+  # of the slots above, and late. workflow_dispatch does not go through it,
+  # and is one of the two events the job token may trigger.
+  hand_over:
+    name: Hand over to a later attempt
+    needs: run
+    if: ${{ needs.run.result == 'success' && needs.run.outputs.next_attempt != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Auction wait workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AT: ${{ needs.run.outputs.next_attempt }}
+        run: |
+          echo "Next attempt at $AT"
+          gh workflow run auction-wait.yml --repo "$GITHUB_REPOSITORY" --ref main -f until="$AT"
 
   # Any ending but success opens an incident issue (or comments on the open
   # one): a failure, a timeout, or a cancellation, which GitHub itself never
