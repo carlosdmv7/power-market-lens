@@ -20,6 +20,7 @@ The rule, in Brussels time, the clock SDAC runs on:
 """
 
 from datetime import datetime, time, timedelta
+from pathlib import Path
 
 from power_market_lens.zones import SDAC_TIMEZONE, ZONES
 
@@ -48,12 +49,18 @@ def next_attempt(now: datetime, built: bool) -> datetime | None:
 def main() -> None:
     """Print the next attempt's UTC time, or nothing.
 
+    In GitHub Actions the time is also written as `at=…` to the step's output
+    file ($GITHUB_OUTPUT), and the workflow reads it from there, never from
+    stdout: on 13 Dec 2026 MotherDuck printed a compute-limit warning to
+    stdout, the workflow took it for the time, and the wait it started failed.
+
     A failed check prints nothing: the run that asks has already done its
     work, and a hand-over is an extra, not a duty. The scheduled slots and the
     freshness check still cover the day.
     """
     # Imported here: the flows' tasks bring Prefect, which the rule above does not need.
     from datetime import UTC  # noqa: PLC0415
+    import os  # noqa: PLC0415
     import sys  # noqa: PLC0415
 
     from power_market_lens.flows.tasks import tomorrows_prices_built  # noqa: PLC0415
@@ -67,8 +74,13 @@ def main() -> None:
         )
         return
     attempt = next_attempt(now, built)
-    if attempt is not None:
-        print(attempt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if attempt is None:
+        return
+    at = attempt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(at)
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with Path(output).open("a", encoding="utf-8") as file:
+            file.write(f"at={at}\n")
 
 
 if __name__ == "__main__":

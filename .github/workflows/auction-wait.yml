@@ -57,3 +57,24 @@ jobs:
           fi
           gh workflow run pipeline.yml --repo "$GITHUB_REPOSITORY" --ref main \
             -f mode=daily -f skip_if_done=true
+
+  # A failed wait ends the day's retries: report it like a failed Pipeline run.
+  # Not a cancelled one, which is what a newer wait replacing this one looks like.
+  alert:
+    name: Report a wait that failed
+    needs: wait
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Open or update the incident issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/report_incident.sh \
+            "An Auction wait failed, so the Pipeline's retries for tomorrow's prices stopped (ADR-012)."
