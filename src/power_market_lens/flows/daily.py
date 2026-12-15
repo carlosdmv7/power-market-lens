@@ -26,7 +26,8 @@ from power_market_lens.flows.tasks import (
     run_build,
     run_monitor,
     source_freshness,
-    tomorrows_prices_built,
+    tomorrows_prices_published,
+    zones_missing_tomorrow,
 )
 from power_market_lens.flows.windows import daily_windows
 from power_market_lens.zones import ZONES
@@ -37,14 +38,26 @@ def daily_refresh(
     zones: list[str] | None = None,
     trailing_days: int | None = None,
     skip_if_done: bool = False,
+    only_when_published: bool = False,
 ) -> dict[str, int]:
+    """`only_when_published` (the retries Auction wait starts, ADR-012): skip
+    unless ENTSO-E now publishes tomorrow's prices for a zone still missing
+    them, so a retry that would load nothing new costs no dbt build."""
     settings = load_settings()
     logger = get_run_logger()
     now = datetime.now(UTC)
     zone_codes = zones or sorted(ZONES)
-    if skip_if_done and _done(zone_codes, now, logger):
-        logger.info("Tomorrow's prices are already built for every zone; nothing to do")
-        return {}
+    if skip_if_done:
+        missing = _missing(zone_codes, now, logger)
+        if not missing:
+            logger.info("Tomorrow's prices are already built for every zone; nothing to do")
+            return {}
+        if only_when_published and not _published(missing, now, logger):
+            logger.info(
+                "Tomorrow's prices for %s are not on ENTSO-E yet; nothing new to load",
+                ", ".join(missing),
+            )
+            return {}
     windows = daily_windows(now, trailing_days or settings.trailing_window_days)
     logger.info("Daily refresh of %s into %s: %s", zone_codes, settings.database, windows)
 
@@ -64,12 +77,23 @@ def daily_refresh(
     return counts
 
 
-def _done(zone_codes: list[str], now: datetime, logger) -> bool:
+def _missing(zone_codes: list[str], now: datetime, logger) -> list[str]:
     try:
-        return tomorrows_prices_built(zone_codes, now)
+        return zones_missing_tomorrow(zone_codes, now)
     except Exception:  # noqa: BLE001 - a failed check must never skip the refresh
         logger.warning("Could not check whether today's work is done; refreshing", exc_info=True)
-        return False
+        return list(zone_codes)
+
+
+def _published(zone_codes: list[str], now: datetime, logger) -> bool:
+    try:
+        published = tomorrows_prices_published(zone_codes, now)
+    except Exception:  # noqa: BLE001 - a failed check must never skip the refresh
+        logger.warning("Could not ask ENTSO-E for tomorrow's prices; refreshing", exc_info=True)
+        return True
+    if published:
+        logger.info("ENTSO-E now publishes tomorrow's prices for %s", ", ".join(published))
+    return bool(published)
 
 
 def main() -> None:
@@ -79,7 +103,13 @@ def main() -> None:
         action="store_true",
         help="exit without loading when tomorrow's prices are already built (scheduled runs)",
     )
-    daily_refresh(skip_if_done=parser.parse_args().skip_if_done)
+    parser.add_argument(
+        "--only-when-published",
+        action="store_true",
+        help="with --skip-if-done: also exit while ENTSO-E has no new prices to load (retries)",
+    )
+    args = parser.parse_args()
+    daily_refresh(skip_if_done=args.skip_if_done, only_when_published=args.only_when_published)
 
 
 if __name__ == "__main__":

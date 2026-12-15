@@ -6,7 +6,7 @@ swap them for fakes.
 """
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import os
 from pathlib import Path
 import subprocess  # noqa: S404 - runs this environment's own dbt CLI
@@ -173,15 +173,11 @@ def load_household_prices() -> tuple[dict[str, int], list[str]]:
     return counts, failed
 
 
-def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
-    """True when the marts already hold tomorrow's day-ahead prices for every zone.
+def zones_missing_tomorrow(zone_codes: list[str], now: datetime) -> list[str]:
+    """The zones whose marts do not yet hold tomorrow's day-ahead prices.
 
-    That is the day's work done: the prices are published once a day, and a
-    run that built them also re-pulled the trailing window. GitHub drops many
-    scheduled runs, so the pipeline is scheduled several times a day and the
-    later attempts use this to skip. Tomorrow is the market day in Brussels
-    time, the clock SDAC runs on; every zone's local calendar reaches it once
-    that day's auction is loaded.
+    Tomorrow is the market day in Brussels time, the clock SDAC runs on;
+    every zone's local calendar reaches it once that day's auction is loaded.
     """
     tomorrow = (now.astimezone(SDAC_TIMEZONE) + timedelta(days=1)).date()
     with make_connection(load_settings()) as con:
@@ -193,8 +189,36 @@ def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
                 ).fetchall()
             )
         except duckdb.CatalogException:
-            return False  # no marts yet: nothing has been built
-    return all(latest.get(code) is not None and latest[code] >= tomorrow for code in zone_codes)
+            return list(zone_codes)  # no marts yet: nothing has been built
+    return [code for code in zone_codes if latest.get(code) is None or latest[code] < tomorrow]
+
+
+def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
+    """True when the marts already hold tomorrow's day-ahead prices for every zone.
+
+    That is the day's work done: the prices are published once a day, and a
+    run that built them also re-pulled the trailing window. GitHub drops many
+    scheduled runs, so the pipeline is scheduled several times a day and the
+    later attempts use this to skip.
+    """
+    return not zones_missing_tomorrow(zone_codes, now)
+
+
+def tomorrows_prices_published(zone_codes: list[str], now: datetime) -> list[str]:
+    """Of `zone_codes`, those whose prices for tomorrow ENTSO-E now publishes.
+
+    One small A44 request per zone. A retry the Auction wait workflow started
+    asks this before a full refresh (ADR-012): until a missing zone is
+    published, a refresh would load nothing new for it and still spend a dbt
+    build's MotherDuck compute.
+    """
+    midnight = (now.astimezone(SDAC_TIMEZONE) + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    start = midnight.astimezone(UTC)
+    end = (midnight + timedelta(days=1)).astimezone(UTC)
+    client = make_client(load_settings())
+    return [code for code in zone_codes if client.day_ahead_prices(get_zone(code), start, end)]
 
 
 MONITOR_KEY = "monitor/system_conditions"

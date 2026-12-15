@@ -112,22 +112,29 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           SKIP_IF_DONE: ${{ inputs.skip_if_done || false }}
-        # A manual run always refreshes; scheduled attempts and the runs the
-        # Auction wait workflow starts may skip.
+        # A manual run always refreshes; scheduled attempts may skip. The
+        # retries Auction wait starts also skip while ENTSO-E has nothing new
+        # for the missing zones, so a retry costs no dbt build (ADR-012).
         run: |
-          if [ "$EVENT" = schedule ] || [ "$SKIP_IF_DONE" = true ]; then
+          if [ "$SKIP_IF_DONE" = true ]; then
+            uv run python -m power_market_lens.flows.daily --skip-if-done --only-when-published
+          elif [ "$EVENT" = schedule ]; then
             uv run python -m power_market_lens.flows.daily --skip-if-done
           else
             uv run python -m power_market_lens.flows.daily
           fi
 
       # Tomorrow's prices not built yet (the run came before the auction, or
-      # the auction is late): when to try again. Empty when nothing is needed.
+      # the auction is late): when to try again. Python writes `at=` to
+      # $GITHUB_OUTPUT itself; stdout is not captured, because anything else
+      # printed there (MotherDuck's compute-limit warning, on 13 Dec 2026)
+      # would become the time. Runs after a failed refresh too: a transient
+      # ENTSO-E error must not end the day's retries.
       - name: Decide the next attempt
         id: next
-        if: (inputs.mode || 'daily') == 'daily'
+        if: ${{ !cancelled() && (inputs.mode || 'daily') == 'daily' }}
         timeout-minutes: 5
-        run: echo "at=$(uv run python -m power_market_lens.flows.handover)" >> "$GITHUB_OUTPUT"
+        run: uv run python -m power_market_lens.flows.handover
 
       - name: Backfill
         if: inputs.mode == 'backfill'
@@ -172,7 +179,10 @@ jobs:
   hand_over:
     name: Hand over to a later attempt
     needs: run
-    if: ${{ needs.run.result == 'success' && needs.run.outputs.next_attempt != '' }}
+    # After a failed run too (a transient ENTSO-E error on 14 and 15 Dec 2026
+    # ended the retries, and Italy's prices arrived the next morning); never
+    # after a cancelled one.
+    if: ${{ !cancelled() && needs.run.outputs.next_attempt != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

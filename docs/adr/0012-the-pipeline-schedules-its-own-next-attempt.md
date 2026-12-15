@@ -64,3 +64,23 @@ attempt itself.**
 - **The rule stops at 20:00 Brussels.** A later auction is left to the
   scheduled slots and the freshness check, so a stuck publisher cannot start
   runs all night.
+
+## Amendment (2026-12-15): three things the first two days showed
+
+1. **The time was read from stdout.** On 13 Dec, MotherDuck printed its
+   compute-limit warning to stdout. The workflow took that text for the time,
+   and the wait it started failed. Python now writes `at=…` to
+   `$GITHUB_OUTPUT` itself, and stdout is not captured.
+2. **Every retry was a full refresh,** loads and a dbt build, even when the
+   missing zones were still unpublished. That is how the compute limit was
+   reached. A retry from Auction wait now first asks ENTSO-E, with one small
+   A44 request per missing zone, and exits in seconds until something is
+   published (`--only-when-published`). If ENTSO-E cannot be asked, the run
+   refreshes, as the other checks do. Scheduled runs keep the full refresh:
+   they also bring the measured data.
+3. **A failed run ended the day's retries.** On 14 and 15 Dec a transient
+   ENTSO-E error (HTTP 599) failed the run at 13:30. The hand-over only ran
+   after a success, so Italy's prices waited for the next morning, and the
+   freshness check failed on 15 Dec. The decision step and the hand-over now
+   also run after a failed run (never after a cancelled one). A failed Auction
+   wait opens or updates the incident issue.

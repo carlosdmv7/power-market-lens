@@ -316,11 +316,55 @@ def test_a_failed_check_never_skips_the_refresh(wired, monkeypatch):
     def broken(*_):
         raise RuntimeError("MotherDuck unavailable")
 
-    monkeypatch.setattr(daily, "tomorrows_prices_built", broken)
+    monkeypatch.setattr(daily, "zones_missing_tomorrow", broken)
 
     counts = daily_refresh(zones=["ES"], trailing_days=1, skip_if_done=True)
 
     assert counts["ES/day_ahead_prices"] == 100
+    assert ["build", "--target", "dev"] in dbt_calls
+
+
+def test_a_retry_skips_while_entsoe_has_nothing_new(wired, monkeypatch):
+    # ADR-012: a retry Auction wait started builds nothing until the missing
+    # zones' prices are published, so it costs no dbt build.
+    database, dbt_calls = wired
+    _marts_with_prices_through(database, "2000-01-01")
+    asked = []
+    monkeypatch.setattr(
+        daily, "tomorrows_prices_published", lambda zones, now: asked.append(zones) or []
+    )
+
+    counts = daily_refresh(zones=["ES"], skip_if_done=True, only_when_published=True)
+
+    assert counts == {}
+    assert asked == [["ES"]]
+    assert dbt_calls == []
+
+
+def test_a_retry_refreshes_once_entsoe_publishes(wired, monkeypatch):
+    database, dbt_calls = wired
+    _marts_with_prices_through(database, "2000-01-01")
+    monkeypatch.setattr(daily, "tomorrows_prices_published", lambda zones, now: zones)
+
+    counts = daily_refresh(
+        zones=["ES"], trailing_days=1, skip_if_done=True, only_when_published=True
+    )
+
+    assert counts["ES/day_ahead_prices"] == 100
+    assert ["build", "--target", "dev"] in dbt_calls
+
+
+def test_a_retry_refreshes_when_entsoe_cannot_be_asked(wired, monkeypatch):
+    database, dbt_calls = wired
+    _marts_with_prices_through(database, "2000-01-01")
+
+    def broken(*_):
+        raise RuntimeError("ENTSO-E unavailable")
+
+    monkeypatch.setattr(daily, "tomorrows_prices_published", broken)
+
+    daily_refresh(zones=["ES"], trailing_days=1, skip_if_done=True, only_when_published=True)
+
     assert ["build", "--target", "dev"] in dbt_calls
 
 

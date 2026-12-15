@@ -47,6 +47,7 @@ def test_the_last_retry_comes_just_before_eight():
 
 
 def test_the_cli_prints_the_utc_time_or_nothing(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)  # CI sets it for the test step too
     monkeypatch.setattr(tasks, "tomorrows_prices_built", lambda zones, now: True)
     handover.main()
     assert capsys.readouterr().out == ""
@@ -55,6 +56,31 @@ def test_the_cli_prints_the_utc_time_or_nothing(monkeypatch, capsys):
     monkeypatch.setattr(handover, "next_attempt", lambda now, built: utc("2026-12-13 12:15"))
     handover.main()
     assert capsys.readouterr().out == "2026-12-13T12:15:00Z\n"
+
+
+def test_the_time_reaches_the_workflow_through_its_output_file(monkeypatch, tmp_path, capsys):
+    # Whatever else lands on stdout (MotherDuck's compute-limit warning did on
+    # 13 Dec 2026), the workflow reads only `at=` from $GITHUB_OUTPUT.
+    output = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(tasks, "tomorrows_prices_built", lambda zones, now: False)
+    monkeypatch.setattr(handover, "next_attempt", lambda now, built: utc("2026-12-15 12:15"))
+
+    print("WARNING: You've reached the daily compute limit for this plan.")
+    handover.main()
+
+    assert output.read_text() == "at=2026-12-15T12:15:00Z\n"
+    capsys.readouterr()
+
+
+def test_nothing_is_written_when_no_attempt_is_needed(monkeypatch, tmp_path):
+    output = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(tasks, "tomorrows_prices_built", lambda zones, now: True)
+
+    handover.main()
+
+    assert not output.exists()
 
 
 def test_a_failed_check_hands_over_nothing(monkeypatch, capsys):
