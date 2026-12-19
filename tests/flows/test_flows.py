@@ -341,20 +341,31 @@ def test_a_retry_skips_while_entsoe_has_nothing_new(wired, monkeypatch):
     assert dbt_calls == []
 
 
-def test_a_retry_refreshes_once_entsoe_publishes(wired, monkeypatch):
+PRICE_BUILD = [
+    "build", "--target", "dev",
+    "--select", "+fct_day_ahead_price_hourly", "+fct_day_ahead_price_quarter_hourly",
+]  # fmt: skip
+
+
+def test_a_retry_loads_only_the_published_prices_and_builds_only_the_price_marts(
+    wired, monkeypatch
+):
+    # Retries doing the full refresh spent MotherDuck's daily compute in
+    # December 2026; a retry is about tomorrow's prices, nothing else.
     database, dbt_calls = wired
     _marts_with_prices_through(database, "2000-01-01")
     monkeypatch.setattr(daily, "tomorrows_prices_published", lambda zones, now: zones)
+    monitored = []
+    monkeypatch.setattr(tasks.monitor_job, "run", lambda con: monitored.append(True) or 0)
 
-    counts = daily_refresh(
-        zones=["ES"], trailing_days=1, skip_if_done=True, only_when_published=True
-    )
+    counts = daily_refresh(zones=["ES"], skip_if_done=True, only_when_published=True)
 
-    assert counts["ES/day_ahead_prices"] == 100
-    assert ["build", "--target", "dev"] in dbt_calls
+    assert counts == {"ES/day_ahead_prices": 100}  # no other entity, no Eurostat
+    assert dbt_calls == [["deps"], PRICE_BUILD]  # no full build, no freshness check
+    assert monitored == []
 
 
-def test_a_retry_refreshes_when_entsoe_cannot_be_asked(wired, monkeypatch):
+def test_a_retry_loads_the_prices_when_entsoe_cannot_be_asked(wired, monkeypatch):
     database, dbt_calls = wired
     _marts_with_prices_through(database, "2000-01-01")
 
@@ -363,9 +374,10 @@ def test_a_retry_refreshes_when_entsoe_cannot_be_asked(wired, monkeypatch):
 
     monkeypatch.setattr(daily, "tomorrows_prices_published", broken)
 
-    daily_refresh(zones=["ES"], trailing_days=1, skip_if_done=True, only_when_published=True)
+    counts = daily_refresh(zones=["ES"], skip_if_done=True, only_when_published=True)
 
-    assert ["build", "--target", "dev"] in dbt_calls
+    assert counts == {"ES/day_ahead_prices": 100}
+    assert dbt_calls == [["deps"], PRICE_BUILD]
 
 
 def test_eurostat_is_appended_once_per_published_version(wired):
