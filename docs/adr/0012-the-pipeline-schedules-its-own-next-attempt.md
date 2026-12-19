@@ -84,3 +84,17 @@ attempt itself.**
    freshness check failed on 15 Dec. The decision step and the hand-over now
    also run after a failed run (never after a cancelled one). A failed Auction
    wait opens or updates the incident issue.
+
+## Amendment (2026-12-19): a retry loads prices only
+
+From 16 to 19 Dec, ENTSO-E answered many requests with HTTP 599 and 527, so
+some zone was nearly always still missing. Point 2 above only skipped a retry
+while *nothing* was published; once anything was, the retry ran the full
+refresh: every entity, the whole dbt build, the monitor. That made 4 to 6
+full refreshes a day. MotherDuck's daily compute limit was reached every day,
+and the throttled runs failed.
+
+A retry now loads only the day-ahead prices of the zones just published, and
+builds only the two price marts and what they are built from
+(`tasks.PRICE_MARTS`). It runs no monitor and no freshness check. Everything
+else stays with the scheduled runs, one or two a day.

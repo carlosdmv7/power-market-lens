@@ -100,7 +100,9 @@ def load_entity(entity: str, zone_code: str, window: Window) -> int:
 MAX_CONSECUTIVE_FAILURES = 4
 
 
-def load_zones(zone_codes: list[str], windows: RunWindows) -> tuple[dict[str, int], list[str]]:
+def load_zones(
+    zone_codes: list[str], windows: RunWindows, entities: tuple[str, ...] = tuple(JOBS)
+) -> tuple[dict[str, int], list[str]]:
     """Run every (zone, entity) load, whatever happens to the others.
 
     A load that still fails after its retries is recorded, not raised: one zone
@@ -119,7 +121,7 @@ def load_zones(zone_codes: list[str], windows: RunWindows) -> tuple[dict[str, in
     """
     counts: dict[str, int] = {}
     failed: list[str] = []
-    keys = [(zone_code, entity) for zone_code in zone_codes for entity in JOBS]
+    keys = [(zone_code, entity) for zone_code in zone_codes for entity in entities]
     consecutive = 0
     for position, (zone_code, entity) in enumerate(keys):
         window = getattr(windows, WINDOW_OF[entity])
@@ -225,9 +227,12 @@ MONITOR_KEY = "monitor/system_conditions"
 BUILD_KEY = "dbt/build"
 # Steps after the loads that are recorded like a failed load, not raised.
 STEP_KEYS = (BUILD_KEY, MONITOR_KEY)
+# What a retry for tomorrow's prices rebuilds: the two price marts and what
+# they are built from (views and seeds, which cost almost nothing).
+PRICE_MARTS = ("+fct_day_ahead_price_hourly", "+fct_day_ahead_price_quarter_hourly")
 
 
-def run_build(target: str) -> list[str]:
+def run_build(target: str, select: tuple[str, ...] = ()) -> list[str]:
     """`dbt build`, with the loads' rule: a failure is recorded, not raised.
 
     A failed test leaves the models it guards unbuilt downstream, but every
@@ -235,7 +240,7 @@ def run_build(target: str) -> list[str]:
     and the source freshness check: from 20 to 29 November 2026 a known
     publisher gap failed a completeness test, and for nine days neither ran.
     """
-    state = dbt_build(target, return_state=True)
+    state = dbt_build(target, select, return_state=True)
     return [] if state.is_completed() else [BUILD_KEY]
 
 
@@ -307,12 +312,14 @@ def _export_motherduck_token() -> None:
 
 
 @task(task_run_name="dbt build ({target})")
-def dbt_build(target: str) -> None:
-    """Install packages, then seeds, models and tests against `target`."""
+def dbt_build(target: str, select: tuple[str, ...] = ()) -> None:
+    """Install packages, then seeds, models and tests against `target`: all of
+    them, or only `select` (dbt selection syntax)."""
     _export_motherduck_token()
     if not run_dbt(["deps"]):
         raise RuntimeError("dbt deps failed")
-    if not run_dbt(["build", "--target", target]):
+    selection = ["--select", *select] if select else []
+    if not run_dbt(["build", "--target", target, *selection]):
         raise RuntimeError(f"dbt build failed on target {target}")
 
 
