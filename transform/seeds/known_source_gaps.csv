@@ -18,3 +18,7 @@ fct_generation_hourly,10Y1001A1001A788,IT-SUD,2026-11-19,11-23,"Not published on
 fct_generation_hourly,10Y1001C--00096J,IT-CALA,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
 fct_generation_hourly,10Y1001A1001A75E,IT-SICI,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
 fct_generation_hourly,10Y1001A1001A74G,IT-SARD,2026-11-19,11-23,"Not published on ENTSO-E A75 after 10:00 local, in every Italian zone (checked 2026-11-29)"
+fct_day_ahead_price_hourly,10Y1001A1001A82H,DE-LU,2026-12-19,0-23,"Not published on ENTSO-E A44; 18 and 20 Dec are (checked 2026-12-19)"
+fct_day_ahead_price_hourly,10YNL----------L,NL,2026-12-19,0-23,"Not published on ENTSO-E A44; 18 and 20 Dec are (checked 2026-12-19)"
+fct_day_ahead_price_quarter_hourly,10Y1001A1001A82H,DE-LU,2026-12-19,0-23,"Not published on ENTSO-E A44; 18 and 20 Dec are (checked 2026-12-19)"
+fct_day_ahead_price_quarter_hourly,10YNL----------L,NL,2026-12-19,0-23,"Not published on ENTSO-E A44; 18 and 20 Dec are (checked 2026-12-19)"
