@@ -9,12 +9,14 @@ name: Data freshness
 # issue when a zone has no prices for today's delivery day, or the newest load
 # is older than 36 hours: src/power_market_lens/freshness.py.
 on:
-  # Today's prices were auctioned yesterday at midday, so they are due from
-  # Brussels midnight (22:00 or 23:00 UTC). GitHub delays and drops scheduled
-  # runs, hence two attempts: one right after midnight, one in the morning.
+  # Today's prices must be in by the morning (ADR-007, amendment of
+  # 2026-12-20). A check right after Brussels midnight alerted on prices that
+  # were only hours late, while nobody used the app, and the alerts outnumbered
+  # the real problems. GitHub delays and drops scheduled runs, hence two
+  # attempts: one in the morning, one in the afternoon.
   schedule:
-    - cron: "23 23 * * *"
     - cron: "23 6 * * *"
+    - cron: "23 14 * * *"
   workflow_dispatch:
 
 concurrency:
