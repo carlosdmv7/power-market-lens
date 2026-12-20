@@ -219,7 +219,7 @@ docs/adr/                architecture decision records
 |---|---|
 | 0 (done) | Foundations, and a Spain-only slice: day-ahead prices and generation, loaded daily |
 | 1 (done) | All bidding zones, load, cross-border flows, technology mapping and emission factors, a 2–3 year backfill; map and zone-mix pages ([summary](docs/phase-1-summary.md)) |
-| **2 (in progress)** | Household price composition from Eurostat (done: the Households page); MetricFlow metrics: renewable share, carbon intensity, average price, spread; the Spanish PVPC from ESIOS (needs an API token) |
+| **2 (closing)** | Household price composition from Eurostat (done: the Households page); MetricFlow metrics: renewable share, carbon intensity, average price, spread (in review); the Spanish PVPC from ESIOS (deferred: it needs an API token). **Exit criterion: two weeks without anyone touching the pipeline** |
 | 3 | Day-ahead price forecast for Spain: leakage-safe features, rolling-origin backtests against a naive baseline, prediction intervals, SHAP drivers. The monitor of unusual system conditions planned here ([ADR-008](docs/adr/0008-unusual-system-conditions-monitor.md)) was built ahead of the phase and is on the zone page |
 | 4 | Slim CI with deferral to the prod manifest, dbt docs on GitHub Pages, a case study |
 
