@@ -2,7 +2,8 @@
 the hours for unusual conditions (ADR-008), then check that ENTSO-E is still
 delivering (source freshness). A zone whose load
 fails does not stop the others; the run fails at the end, naming it. The
-Eurostat household prices are loaded too, when Eurostat has updated them.
+Eurostat household prices are loaded too, when Eurostat has updated them, and
+the weather forecasts for the Spanish price forecast (ADR-014).
 
 Run as a plain process (ADR-002): `python -m power_market_lens.flows.daily`.
 Scheduled runs add `--skip-if-done`: the pipeline is scheduled several times a
@@ -22,6 +23,7 @@ from power_market_lens.config import load_settings
 from power_market_lens.flows.tasks import (
     PRICE_MARTS,
     load_household_prices,
+    load_weather,
     load_zones,
     raise_for_failed,
     run_build,
@@ -73,6 +75,9 @@ def daily_refresh(
     household_counts, household_failed = load_household_prices()
     counts |= household_counts
     failed += household_failed
+    weather_counts, weather_failed = load_weather(windows)
+    counts |= weather_counts
+    failed += weather_failed
     # A failed build is recorded, not raised: what it did build is still
     # monitored and checked for freshness, and the run fails at the end.
     failed += run_build(settings.app_env)

@@ -195,14 +195,17 @@ def test_the_same_point_of_another_zone_is_a_different_point(con):
 def test_point_keys_are_the_columns_staging_deduplicates_on():
     # If they drifted apart, a load could skip a row that staging would treat
     # as a different point, or store copies staging folds together.
-    staging = Path(__file__).parents[2] / "transform" / "models" / "staging" / "entsoe"
+    staging = Path(__file__).parents[2] / "transform" / "models" / "staging"
     for table, (keys, values) in POINT_KEYS.items():
-        sql = (staging / f"stg_{table.replace('entsoe_', 'entsoe__')}.sql").read_text()
+        source = next(s for s in ("entsoe", "open_meteo") if table.startswith(f"{s}_"))
+        model_file = f"stg_{source}__{table.removeprefix(f'{source}_')}.sql"
+        sql = (staging / source / model_file).read_text()
         partition = re.search(r"partition by\s+(.+?)\s+order by", sql, re.DOTALL)
         assert partition, table
         assert [c.strip() for c in partition.group(1).split(",")] == list(keys), table
         model, _ = RAW_TABLES[table]
-        compared = set(keys) | set(values) | {"document_mrid", "document_created_at"}
+        per_request = {"document_mrid", "document_created_at"} & set(model.model_fields)
+        compared = set(keys) | set(values) | per_request
         assert compared == set(model.model_fields), table  # every other column is compared
 
 

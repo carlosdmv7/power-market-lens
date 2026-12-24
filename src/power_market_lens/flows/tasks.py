@@ -16,9 +16,10 @@ import duckdb
 from prefect import get_run_logger, task
 from prefect.runtime import flow_run
 
+from power_market_lens.battery.config import load_battery_config
 from power_market_lens.config import Settings, load_settings
 from power_market_lens.flows.windows import RunWindows, Window
-from power_market_lens.ingest import eurostat
+from power_market_lens.ingest import eurostat, open_meteo
 from power_market_lens.ingest.entsoe_client import EntsoeAuthError, EntsoeClient
 from power_market_lens.ingest.jobs import (
     load_crossborder_flows,
@@ -64,6 +65,10 @@ def make_connection(settings: Settings) -> duckdb.DuckDBPyConnection:
 
 def make_eurostat_fetch() -> eurostat.Fetch:
     return eurostat.fetch_dataset
+
+
+def make_open_meteo_fetch() -> open_meteo.Fetch:
+    return open_meteo.fetch_forecasts
 
 
 def current_run_id() -> str:
@@ -173,6 +178,33 @@ def load_household_prices() -> tuple[dict[str, int], list[str]]:
         else:
             failed.append(key)
     return counts, failed
+
+
+WEATHER_ENTITY = "weather_forecasts"
+
+
+@task(retries=2, retry_delay_seconds=60, task_run_name="load open-meteo forecasts")
+def load_weather_entity(window: Window) -> int:
+    """Fetch the weather forecasts at every configured point; append them to raw."""
+    settings = load_settings()
+    with make_connection(settings) as con:
+        ensure_raw_tables(con)
+        return open_meteo.load_weather_forecasts(
+            con,
+            load_battery_config().weather,
+            window.start,
+            window.end,
+            fetch=make_open_meteo_fetch(),
+            run_id=current_run_id(),
+        )
+
+
+def load_weather(windows: RunWindows) -> tuple[dict[str, int], list[str]]:
+    """The weather forecasts (ADR-014), with the loads' rule: a failure is
+    recorded, not raised, so it never holds back the market data."""
+    state = load_weather_entity(windows.day_ahead, return_state=True)
+    key = f"open-meteo/{WEATHER_ENTITY}"
+    return ({key: state.result()}, []) if state.is_completed() else ({}, [key])
 
 
 def zones_missing_tomorrow(zone_codes: list[str], now: datetime) -> list[str]:

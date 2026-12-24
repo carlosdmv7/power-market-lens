@@ -1,0 +1,43 @@
+# ADR-013 — Ship the Spanish price forecast as a virtual battery
+
+- **Status:** accepted
+- **Date:** 2026-12-24
+
+## Context
+
+Phase 3 is a day-ahead price forecast for Spain, judged by its error (MAE).
+An error in EUR/MWh says little about whether a forecast is useful. A battery
+gives it a decision to serve: charge in the cheap hours, discharge in the dear
+ones. What matters then is getting the *order* of the hours right, and a model
+with a better MAE can still earn less.
+
+## Decision
+
+Build the forecast's first version around a simulated 1 MW / 2 MWh battery that
+commits tomorrow's schedule before the auction closes (12:00 on D-1) and is
+scored against the published prices.
+
+- **Headline metric:** the capture ratio, net profit divided by the net profit
+  of perfect foresight, both summed over the period. MAE is secondary.
+- **One configuration file**, `config/battery.toml`.
+- **It reuses what exists:** price ingestion, `fct_day_ahead_price_hourly`, the
+  dated SDAC limits, the daily flow, the app. Only weather is new data.
+- **Postponed, not dropped:** prediction intervals and SHAP.
+
+It corrects one rule. `CLAUDE.md` allowed the ENTSO-E day-ahead wind and solar
+forecasts as features. They may be published after the auction has closed, so a
+backtest using them could rely on data the live decision would not have.
+
+## Alternatives considered
+
+- **The forecast alone, reported by MAE.** Simpler, but it leaves the question
+  "is this error small enough for anything?" open.
+- **A separate repository.** It would duplicate ingestion, dbt and CI.
+
+## Consequences
+
+- The result is a simulation: the battery never moves the price, its schedule is
+  always accepted, and grid fees, taxes and imbalance costs are left out. The
+  page has to say so.
+- The forecast is judged on one use. A model tuned for this battery is not
+  necessarily the best one for another purpose.
