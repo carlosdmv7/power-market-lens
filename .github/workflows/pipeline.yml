@@ -38,6 +38,11 @@ on:
           Zone codes separated by spaces, e.g. "NL PT" (backfill only; empty
           means all). Re-runs the zones a timed-out slice did not reach.
         required: false
+      entities:
+        description: >-
+          What to load, separated by spaces, e.g. "weather_forecasts"
+          (backfill only; empty means everything).
+        required: false
       skip_if_done:
         description: >-
           Daily only: exit in seconds when tomorrow's prices are already built,
@@ -143,16 +148,17 @@ jobs:
           START: ${{ inputs.start }}
           END: ${{ inputs.end }}
           ZONES: ${{ inputs.zones }}
+          ENTITIES: ${{ inputs.entities }}
         # A slice loads zone by zone in code order, so one that hits the job
         # timeout leaves the last zones unloaded; --zones re-runs only those.
-        # $ZONES is deliberately unquoted: one argument per zone code.
+        # $ZONES and $ENTITIES are split on purpose: one argument per code.
         run: |
-          if [ -n "$ZONES" ]; then
-            # shellcheck disable=SC2086
-            uv run python -m power_market_lens.flows.backfill --start "$START" --end "$END" --zones $ZONES
-          else
-            uv run python -m power_market_lens.flows.backfill --start "$START" --end "$END"
-          fi
+          args=(--start "$START" --end "$END")
+          read -ra zones <<< "$ZONES"
+          read -ra entities <<< "$ENTITIES"
+          if [ "${#zones[@]}" -gt 0 ]; then args+=(--zones "${zones[@]}"); fi
+          if [ "${#entities[@]}" -gt 0 ]; then args+=(--entities "${entities[@]}"); fi
+          uv run python -m power_market_lens.flows.backfill "${args[@]}"
 
       # dbt's own record of the build: which models and tests ran, how long
       # each took and which failed (run_results.json), the compiled project

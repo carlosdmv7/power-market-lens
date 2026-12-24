@@ -106,6 +106,9 @@ Prod is written only by the Pipeline workflow on `main`. Never run a flow or
   slice times out, re-run only the zones it did not reach with
   `-f zones="NL PT"`.
 
+`-f entities=weather_forecasts` loads only the weather forecasts, without a
+request to ENTSO-E.
+
 Backfills are safe to repeat: raw is append-only and staging keeps the latest
 load of each interval, so loading a range twice changes nothing downstream. A
 repeat appends only points that are new or were revised since (ADR-011).

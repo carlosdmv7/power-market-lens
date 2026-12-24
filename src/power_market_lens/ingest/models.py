@@ -108,3 +108,21 @@ class HouseholdPriceComponentRow(_Row):
     component_eur_kwh: float
     status_flag: str | None
     source_updated_at: AwareDatetime
+
+
+class WeatherForecastRow(_Row):
+    """One Open-Meteo forecast for a point and hour, issued a fixed time before it.
+
+    Values are as published. Wind and temperature are instantaneous at
+    `valid_hour_utc`; shortwave radiation is the mean of the hour *ending* then.
+    """
+
+    point_id: str  # config/battery.toml
+    latitude: float  # as requested; the model answers for its nearest grid cell
+    longitude: float
+    weather_model: str
+    valid_hour_utc: AwareDatetime
+    lead_time_hours: int
+    wind_speed_100m_kmh: float
+    shortwave_radiation_wm2: float
+    temperature_2m_c: float

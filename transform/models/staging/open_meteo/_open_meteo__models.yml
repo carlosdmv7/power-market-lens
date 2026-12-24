@@ -1,0 +1,90 @@
+version: 2
+
+models:
+  - name: stg_open_meteo__weather_forecasts
+    description: >
+      Weather forecasts as known before the auction, deduplicated to the latest
+      version (ADR-014). Grain: point × weather model × valid hour × lead time.
+      Every UTC day but the newest has its 24 hours (a singular test).
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [point_id, weather_model, valid_hour_utc, lead_time_hours]
+    columns:
+      - name: point_id
+        description: Weather point, as named in config/battery.toml.
+        data_tests:
+          - not_null
+      - name: latitude
+        description: Latitude requested, degrees. The model answers for its nearest grid cell.
+      - name: longitude
+        description: Longitude requested, degrees.
+      - name: weather_model
+        description: Open-Meteo's name for the weather model.
+        data_tests:
+          - not_null
+      - name: valid_hour_utc
+        description: The time the forecast is for, UTC.
+        data_tests:
+          - not_null
+      - name: lead_time_hours
+        description: >-
+          How long before valid_hour_utc the forecast was issued, nominally. Below
+          48 it could postdate the auction for the last hours of the delivery day.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 48
+      - name: nominal_issue_utc
+        description: >-
+          valid_hour_utc minus the lead time. Nominal: the hours between the
+          model's three-hourly steps are interpolated, so 22:00 and 23:00 UTC also
+          carry part of the run started up to two hours later (ADR-014).
+      - name: wind_speed_100m_kmh
+        description: Wind speed at 100 m, km/h, at valid_hour_utc.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 250
+      - name: shortwave_radiation_wm2
+        description: >-
+          Mean solar radiation over the hour ending at valid_hour_utc, W/m². The
+          delivery hour that starts at 10:00 needs the value stamped 11:00.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 1400
+      - name: temperature_2m_c
+        description: Air temperature at 2 m, °C, at valid_hour_utc.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: -40
+                max_value: 55
+      - name: loaded_at
+        description: When the kept version was loaded, UTC.
+
+unit_tests:
+  - name: test_stg_weather_forecasts_keeps_the_latest_load
+    description: >
+      A revised forecast replaces the earlier one; the same hour from another
+      model or at another lead time is a different row.
+    model: stg_open_meteo__weather_forecasts
+    given:
+      - input: source('open_meteo', 'weather_forecasts')
+        rows:
+          - {point_id: p, weather_model: a, valid_hour_utc: "2026-07-03 10:00:00+00", lead_time_hours: 48, temperature_2m_c: 20, _loaded_at: "2026-07-02 13:00:00+00"}
+          - {point_id: p, weather_model: a, valid_hour_utc: "2026-07-03 10:00:00+00", lead_time_hours: 48, temperature_2m_c: 21, _loaded_at: "2026-07-03 13:00:00+00"}
+          - {point_id: p, weather_model: a, valid_hour_utc: "2026-07-03 10:00:00+00", lead_time_hours: 72, temperature_2m_c: 22, _loaded_at: "2026-07-02 13:00:00+00"}
+          - {point_id: p, weather_model: b, valid_hour_utc: "2026-07-03 10:00:00+00", lead_time_hours: 48, temperature_2m_c: 23, _loaded_at: "2026-07-02 13:00:00+00"}
+    expect:
+      rows:
+        - {weather_model: a, lead_time_hours: 48, nominal_issue_utc: "2026-07-01 10:00:00+00", temperature_2m_c: 21}
+        - {weather_model: a, lead_time_hours: 72, nominal_issue_utc: "2026-06-30 10:00:00+00", temperature_2m_c: 22}
+        - {weather_model: b, lead_time_hours: 48, nominal_issue_utc: "2026-07-01 10:00:00+00", temperature_2m_c: 23}
