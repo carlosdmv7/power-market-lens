@@ -1,5 +1,14 @@
-# The virtual battery's single configuration file (ADR-013). The battery rules
-# join it with the optimiser; today it holds the weather forecasts it reads.
+# The virtual battery's single configuration file (ADR-013): the battery's own
+# rules, and the weather forecasts it reads.
+
+[battery]
+power_mw = 1.0       # limit at the grid connection, for charging and discharging
+capacity_mwh = 2.0
+# Applied on charging: 1 MWh bought stores 0.85 MWh, and all of it can be sold.
+round_trip_efficiency = 0.85
+# One cycle is the capacity discharged once, counted per local delivery day.
+max_cycles_per_day = 1.0
+wear_cost_eur_per_mwh = 10.0  # per MWh discharged
 
 [weather]
 # Open-Meteo's name for ECMWF's global model at 0.25 degrees. Of the four models
