@@ -595,3 +595,103 @@ def price_history_chart(history: pd.DataFrame, highlight: str) -> alt.LayerChart
         )
         layers.insert(0, zero)
     return alt.layer(*layers).properties(height=300)
+
+
+def battery_profit_chart(cumulative: pd.DataFrame, colors: dict[str, str]) -> alt.LayerChart:
+    """Profit added up day by day, one line per strategy.
+
+    Perfect foresight is the yardstick, not a competitor: it is dashed and muted.
+    The baselines end close together, so a legend names the lines, not end labels.
+    """
+    names = list(colors)
+    hover = alt.selection_point(
+        fields=["day"], nearest=True, on="pointerover", clear="pointerout", empty=False
+    )
+    x = alt.X("day:T", title=None, axis=alt.Axis(format="%b %Y", tickCount=8))
+    y = alt.Y(
+        "cumulative_eur:Q", title="€ since the start", axis=y_axis(), scale=alt.Scale(nice=False)
+    )
+    color = alt.Color(
+        "name:N",
+        title=None,
+        sort=names,
+        legend=alt.Legend(columns=2),  # three in a row are cut off on a phone
+        scale=alt.Scale(domain=names, range=list(colors.values())),
+    )
+    # Same field, title and order as the colour, so Vega draws one legend.
+    dash = alt.StrokeDash(
+        "name:N",
+        title=None,
+        sort=names,
+        legend=alt.Legend(columns=2),
+        scale=alt.Scale(domain=names, range=[[5, 4]] + [[1, 0]] * (len(names) - 1)),
+    )
+    lines = alt.Chart(cumulative).mark_line(strokeWidth=2).encode(x=x, y=y, color=color)
+    # One tooltip for the day with every strategy in it: the lines run too close
+    # together to aim at one.
+    wide = alt.Chart(cumulative).transform_pivot("name", value="cumulative_eur", groupby=["day"])
+    targets = (
+        wide.mark_rule(opacity=0, strokeWidth=12)
+        .encode(
+            x=x,
+            tooltip=[alt.Tooltip("day:T", title="Up to", format="%d %b %Y")]
+            + [alt.Tooltip(f"{name}:Q", title=name, format=",.0f") for name in names],
+        )
+        .add_params(hover)
+    )
+    rule = wide.mark_rule(color=INK_MUTED).encode(x=x).transform_filter(hover)
+    return alt.layer(lines.encode(strokeDash=dash), rule, targets).properties(height=320)
+
+
+def battery_day_charts(hours: pd.DataFrame) -> tuple[alt.LayerChart, alt.LayerChart]:
+    """One day: the price, and what the battery did, to be read one above the other.
+
+    Two panels, not two y axes: euros and energy have no common scale. Selling
+    points up and buying down, so the direction does not rest on colour alone.
+    """
+    data = hours.assign(
+        end=hours["time"] + pd.Timedelta(hours=1),
+        energy_mwh=hours["discharge_mwh"] - hours["charge_mwh"],
+    )
+    data["action"] = "Idle"
+    data.loc[data["energy_mwh"] > 0, "action"] = "Sells"
+    data.loc[data["energy_mwh"] < 0, "action"] = "Buys"
+    scale = alt.Scale(domain=[_local(data["time"].min()), _local(data["end"].max())], nice=False)
+    # A count, not {"interval": "hour", "step": 3}: Vega fails on that one and
+    # draws an empty chart, which no Python test can see.
+    axis = alt.Axis(format="%H:%M", tickCount=8)
+    x = alt.X("time:T", title=None, scale=scale, axis=axis)
+    tooltip = [
+        alt.Tooltip("time:T", title="Hour", format=TIME_FORMAT),
+        alt.Tooltip("price_eur_mwh:Q", title="€/MWh", format=",.2f"),
+        alt.Tooltip("action:N", title="Battery"),
+        alt.Tooltip("charge_mwh:Q", title="Bought, MWh", format=".2f"),
+        alt.Tooltip("discharge_mwh:Q", title="Sold, MWh", format=".2f"),
+        alt.Tooltip("soc_mwh:Q", title="Stored at the end, MWh", format=".2f"),
+        alt.Tooltip("net_profit_eur:Q", title="Net, €", format=",.2f"),
+    ]
+    base = alt.Chart(data)
+    # Each hour is a flat segment: the price holds for the hour, it does not
+    # slide towards the next one.
+    price = base.mark_rule(color=PETROL_900, strokeWidth=2.5).encode(
+        x=x, x2="end:T", y=alt.Y("price_eur_mwh:Q", title="€/MWh", axis=y_axis())
+    )
+    hit = base.mark_rect(opacity=0).encode(x=x, x2="end:T", tooltip=tooltip)
+    zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=INK_MUTED).encode(y="y:Q")
+    energy = base.mark_bar(stroke=SURFACE, strokeWidth=2, cornerRadius=0).encode(
+        x=x,
+        x2="end:T",
+        y=alt.Y("energy_mwh:Q", title="MWh", axis=y_axis(), scale=alt.Scale(domain=[-1.1, 1.1])),
+        y2=alt.datum(0),
+        color=alt.Color(
+            "action:N",
+            title=None,
+            scale=alt.Scale(domain=["Buys", "Sells"], range=[TEAL_500, RUST_500]),
+        ),
+    )
+    return (
+        alt.layer(price, hit).properties(height=200),
+        alt.layer(energy.transform_filter("datum.energy_mwh != 0"), zero, hit).properties(
+            height=150
+        ),
+    )

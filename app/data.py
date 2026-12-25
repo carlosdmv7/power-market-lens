@@ -10,6 +10,7 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import tomllib
 
 import duckdb
 import pandas as pd
@@ -17,6 +18,7 @@ import streamlit as st
 
 DEFAULT_WAREHOUSE = "md:power_prod"
 GEOMETRY = Path(__file__).parent / "assets" / "map_zones.geojson"  # ADR-005
+BATTERY_CONFIG = Path(__file__).resolve().parents[1] / "config" / "battery.toml"  # ADR-013
 CACHE_TTL_S = 600  # the pipeline runs daily; ten minutes of staleness is harmless
 
 
@@ -276,6 +278,45 @@ def household_price_components() -> pd.DataFrame:
         )
     except duckdb.CatalogException:
         return pd.DataFrame()
+
+
+@st.cache_data
+def battery_config() -> dict:
+    """The simulated battery's rules, from the file the backtest reads."""
+    return tomllib.loads(BATTERY_CONFIG.read_text())
+
+
+@st.cache_data(ttl=CACHE_TTL_S)
+def battery_daily() -> pd.DataFrame:
+    """Backtested profit per battery strategy and local day (ADR-013). Live
+    days are left out: the two are never added up. Empty until built."""
+    try:
+        return _query(
+            """
+            select strategy, delivery_date_local, discharged_mwh, net_profit_eur,
+                   perfect_foresight_net_profit_eur, mae_eur_mwh
+            from marts.fct_battery_profit_daily
+            where run_type = 'backtest'
+            order by delivery_date_local, strategy
+            """
+        )
+    except duckdb.CatalogException:
+        return pd.DataFrame()
+
+
+@st.cache_data(ttl=CACHE_TTL_S)
+def battery_day(strategy: str, day: date) -> pd.DataFrame:
+    """One strategy's backtested schedule for one local day, hour by hour."""
+    return _query(
+        """
+        select hour_start_utc, utc_offset_minutes, charge_mwh, discharge_mwh, soc_mwh,
+               price_eur_mwh, net_profit_eur
+        from marts.fct_battery_schedule_hourly
+        where run_type = 'backtest' and strategy = ? and delivery_date_local = ?
+        order by hour_start_utc
+        """,
+        [strategy, day],
+    )
 
 
 @st.cache_data(ttl=CACHE_TTL_S)

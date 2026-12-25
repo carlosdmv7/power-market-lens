@@ -9,12 +9,15 @@ exposures:
     description: >
       The public Streamlit app: a zone page (price, generation mix, demand
       against forecast, carbon intensity), a map page (one day's mean price
-      per zone with net cross-border flows) and a households page (what a
-      household pays per kWh, and its components). It reads these marts and
+      per zone with net cross-border flows), a households page (what a
+      household pays per kWh, and its components) and a battery page (the
+      backtested profit of a simulated battery in Spain). It reads these marts and
       nothing else; tests/app/test_exposure.py keeps this list equal to the
       marts app/data.py queries.
     depends_on:
       - ref('dim_bidding_zone')
+      - ref('fct_battery_profit_daily')
+      - ref('fct_battery_schedule_hourly')
       - ref('fct_day_ahead_price_hourly')
       - ref('fct_generation_hourly')
       - ref('fct_generation_mix_hourly')
