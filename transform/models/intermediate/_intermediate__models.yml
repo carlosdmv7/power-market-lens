@@ -74,9 +74,8 @@ models:
       Generation and pumping consumption per zone, production type and UTC
       hour, as mean power over the hour. Grain: zone × production type × UTC hour.
     # No uniqueness test here, for the same reason as the prices above: the
-    # model groups by exactly these columns. It was the most expensive test of
-    # the prod build (327 s of 39 min of node time on 2026-11-16). The grain is
-    # tested on fct_generation_hourly, a table.
+    # model groups by exactly these columns. The grain is tested on
+    # fct_generation_hourly, a table.
     columns:
       - name: bidding_zone_eic
         description: EIC code of the bidding zone.
