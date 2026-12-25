@@ -53,7 +53,7 @@ def backfill(
         counts |= weather_counts
         failed += weather_failed
     failed += run_build(settings.app_env)
-    failed += run_monitor()  # the monitor scores the whole history (ADR-008)
+    failed += run_monitor(settings.app_env)  # the monitor scores the whole history (ADR-008)
     raise_for_failed(failed)
     return counts
 
