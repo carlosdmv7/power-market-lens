@@ -11,11 +11,12 @@ the app reads. It is run by its own scheduled workflow, and it only reads.
 Two rules, both on `marts.fct_day_ahead_price_hourly`:
 
 - **Coverage.** Every zone has prices for today's delivery day (Brussels
-  time, the clock SDAC runs on). They were auctioned yesterday around 12:45,
-  so by the time the day starts they have had eleven hours to arrive. The rule
-  is deliberately not "tomorrow's prices by this evening": GitHub starts the
-  12:37 UTC schedule five to seven hours late on most days, and a tighter
-  deadline would alert on a healthy pipeline.
+  time, the clock SDAC runs on). They were auctioned yesterday around 12:45.
+  The workflow asks in the morning and in the afternoon, not at midnight:
+  prices a few hours late, with nobody using the app, are not an incident
+  (ADR-007, amendment of 2026-12-20). The rule is deliberately not
+  "tomorrow's prices by this evening": GitHub starts scheduled runs hours
+  late, and a tighter deadline would alert on a healthy pipeline.
 - **Heartbeat.** The newest load is younger than 36 hours, the same threshold
   as the dbt source freshness error and the app's "Last loaded" tone.
 """

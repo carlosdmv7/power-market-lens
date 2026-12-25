@@ -6,7 +6,7 @@ swap them for fakes.
 """
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import os
 from pathlib import Path
 import subprocess  # noqa: S404 - runs this environment's own dbt CLI
@@ -16,9 +16,10 @@ import duckdb
 from prefect import get_run_logger, task
 from prefect.runtime import flow_run
 
+from power_market_lens.battery.config import load_battery_config
 from power_market_lens.config import Settings, load_settings
 from power_market_lens.flows.windows import RunWindows, Window
-from power_market_lens.ingest import eurostat
+from power_market_lens.ingest import eurostat, open_meteo
 from power_market_lens.ingest.entsoe_client import EntsoeAuthError, EntsoeClient
 from power_market_lens.ingest.jobs import (
     load_crossborder_flows,
@@ -28,6 +29,7 @@ from power_market_lens.ingest.jobs import (
     load_total_load_forecast,
 )
 from power_market_lens.ingest.warehouse import connect, ensure_raw_tables
+from power_market_lens.monitor import job as monitor_job
 from power_market_lens.zones import SDAC_TIMEZONE, get_zone
 
 DBT_PROJECT_DIR = Path(__file__).resolve().parents[3] / "transform"
@@ -65,6 +67,10 @@ def make_eurostat_fetch() -> eurostat.Fetch:
     return eurostat.fetch_dataset
 
 
+def make_open_meteo_fetch() -> open_meteo.Fetch:
+    return open_meteo.fetch_forecasts
+
+
 def current_run_id() -> str:
     return str(flow_run.id) if flow_run.id else "manual"
 
@@ -99,7 +105,9 @@ def load_entity(entity: str, zone_code: str, window: Window) -> int:
 MAX_CONSECUTIVE_FAILURES = 4
 
 
-def load_zones(zone_codes: list[str], windows: RunWindows) -> tuple[dict[str, int], list[str]]:
+def load_zones(
+    zone_codes: list[str], windows: RunWindows, entities: tuple[str, ...] = tuple(JOBS)
+) -> tuple[dict[str, int], list[str]]:
     """Run every (zone, entity) load, whatever happens to the others.
 
     A load that still fails after its retries is recorded, not raised: one zone
@@ -118,7 +126,7 @@ def load_zones(zone_codes: list[str], windows: RunWindows) -> tuple[dict[str, in
     """
     counts: dict[str, int] = {}
     failed: list[str] = []
-    keys = [(zone_code, entity) for zone_code in zone_codes for entity in JOBS]
+    keys = [(zone_code, entity) for zone_code in zone_codes for entity in entities]
     consecutive = 0
     for position, (zone_code, entity) in enumerate(keys):
         window = getattr(windows, WINDOW_OF[entity])
@@ -172,15 +180,38 @@ def load_household_prices() -> tuple[dict[str, int], list[str]]:
     return counts, failed
 
 
-def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
-    """True when the marts already hold tomorrow's day-ahead prices for every zone.
+WEATHER_ENTITY = "weather_forecasts"
 
-    That is the day's work done: the prices are published once a day, and a
-    run that built them also re-pulled the trailing window. GitHub drops many
-    scheduled runs, so the pipeline is scheduled several times a day and the
-    later attempts use this to skip. Tomorrow is the market day in Brussels
-    time, the clock SDAC runs on; every zone's local calendar reaches it once
-    that day's auction is loaded.
+
+@task(retries=2, retry_delay_seconds=60, task_run_name="load open-meteo forecasts")
+def load_weather_entity(window: Window) -> int:
+    """Fetch the weather forecasts at every configured point; append them to raw."""
+    settings = load_settings()
+    with make_connection(settings) as con:
+        ensure_raw_tables(con)
+        return open_meteo.load_weather_forecasts(
+            con,
+            load_battery_config().weather,
+            window.start,
+            window.end,
+            fetch=make_open_meteo_fetch(),
+            run_id=current_run_id(),
+        )
+
+
+def load_weather(windows: RunWindows) -> tuple[dict[str, int], list[str]]:
+    """The weather forecasts (ADR-014), with the loads' rule: a failure is
+    recorded, not raised, so it never holds back the market data."""
+    state = load_weather_entity(windows.day_ahead, return_state=True)
+    key = f"open-meteo/{WEATHER_ENTITY}"
+    return ({key: state.result()}, []) if state.is_completed() else ({}, [key])
+
+
+def zones_missing_tomorrow(zone_codes: list[str], now: datetime) -> list[str]:
+    """The zones whose marts do not yet hold tomorrow's day-ahead prices.
+
+    Tomorrow is the market day in Brussels time, the clock SDAC runs on;
+    every zone's local calendar reaches it once that day's auction is loaded.
     """
     tomorrow = (now.astimezone(SDAC_TIMEZONE) + timedelta(days=1)).date()
     with make_connection(load_settings()) as con:
@@ -192,22 +223,102 @@ def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
                 ).fetchall()
             )
         except duckdb.CatalogException:
-            return False  # no marts yet: nothing has been built
-    return all(latest.get(code) is not None and latest[code] >= tomorrow for code in zone_codes)
+            return list(zone_codes)  # no marts yet: nothing has been built
+    return [code for code in zone_codes if latest.get(code) is None or latest[code] < tomorrow]
+
+
+def tomorrows_prices_built(zone_codes: list[str], now: datetime) -> bool:
+    """True when the marts already hold tomorrow's day-ahead prices for every zone.
+
+    That is the day's work done: the prices are published once a day, and a
+    run that built them also re-pulled the trailing window. GitHub drops many
+    scheduled runs, so the pipeline is scheduled several times a day and the
+    later attempts use this to skip.
+    """
+    return not zones_missing_tomorrow(zone_codes, now)
+
+
+def tomorrows_prices_published(zone_codes: list[str], now: datetime) -> list[str]:
+    """Of `zone_codes`, those whose prices for tomorrow ENTSO-E now publishes.
+
+    One small A44 request per zone. A retry the Auction wait workflow started
+    asks this before a full refresh (ADR-012): until a missing zone is
+    published, a refresh would load nothing new for it and still spend a dbt
+    build's MotherDuck compute.
+    """
+    midnight = (now.astimezone(SDAC_TIMEZONE) + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    start = midnight.astimezone(UTC)
+    end = (midnight + timedelta(days=1)).astimezone(UTC)
+    client = make_client(load_settings())
+    return [code for code in zone_codes if client.day_ahead_prices(get_zone(code), start, end)]
+
+
+MONITOR_KEY = "monitor/system_conditions"
+BUILD_KEY = "dbt/build"
+# Steps after the loads that are recorded like a failed load, not raised.
+STEP_KEYS = (BUILD_KEY, MONITOR_KEY)
+# What a retry for tomorrow's prices rebuilds: the two price marts and what
+# they are built from (views and seeds, which cost almost nothing).
+PRICE_MARTS = ("+fct_day_ahead_price_hourly", "+fct_day_ahead_price_quarter_hourly")
+
+
+def run_build(target: str, select: tuple[str, ...] = ()) -> list[str]:
+    """`dbt build`, with the loads' rule: a failure is recorded, not raised.
+
+    A failed test leaves the models it guards unbuilt downstream, but every
+    other mart is built. Raising here used to stop the run before the monitor
+    and the source freshness check: from 20 to 29 November 2026 a known
+    publisher gap failed a completeness test, and for nine days neither ran.
+    """
+    state = dbt_build(target, select, return_state=True)
+    return [] if state.is_completed() else [BUILD_KEY]
+
+
+@task(task_run_name="assess system conditions")
+def assess_system_conditions() -> int:
+    """Score every zone's hours for unusual conditions and replace the monitor
+    table (ADR-008). Reads only the marts, so it runs after `dbt build`."""
+    with make_connection(load_settings()) as con:
+        return monitor_job.run(con)
+
+
+def run_monitor() -> list[str]:
+    """The monitor, with the loads' rule: a failure is recorded, not raised, so
+    it never holds back freshness checks; the run fails at the end."""
+    state = assess_system_conditions(return_state=True)
+    return [] if state.is_completed() else [MONITOR_KEY]
 
 
 def raise_for_failed(failed: list[str]) -> None:
     if not failed:
         return
     skipped = [key for key in failed if key.endswith("(skipped)")]
-    attempted = [key for key in failed if key not in skipped]
-    message = f"{len(attempted)} load(s) failed after their retries: {', '.join(attempted)}."
+    attempted = [key for key in failed if key not in skipped and key not in STEP_KEYS]
+    parts = []
+    if attempted:
+        parts.append(
+            f"{len(attempted)} load(s) failed after their retries: {', '.join(attempted)}."
+        )
     if skipped:
-        message += (
-            f" After {MAX_CONSECUTIVE_FAILURES} failures in a row ENTSO-E looked unavailable, "
+        parts.append(
+            f"After {MAX_CONSECUTIVE_FAILURES} failures in a row ENTSO-E looked unavailable, "
             f"so {len(skipped)} load(s) were not attempted."
         )
-    raise RuntimeError(message + " dbt was built on the loads that succeeded.")
+    if attempted or skipped:
+        parts.append("dbt was built on the loads that succeeded.")
+    if BUILD_KEY in failed:
+        parts.append(
+            "dbt build failed: a model or a test (see the dbt output above). The models "
+            "it could build were built, and the monitor and the freshness check still ran."
+        )
+    if MONITOR_KEY in failed:
+        parts.append(
+            "The monitor of unusual system conditions failed (see its task log); "
+            "the marts were built."
+        )
+    raise RuntimeError(" ".join(parts))
 
 
 def run_dbt(args: list[str]) -> bool:
@@ -233,12 +344,14 @@ def _export_motherduck_token() -> None:
 
 
 @task(task_run_name="dbt build ({target})")
-def dbt_build(target: str) -> None:
-    """Install packages, then seeds, models and tests against `target`."""
+def dbt_build(target: str, select: tuple[str, ...] = ()) -> None:
+    """Install packages, then seeds, models and tests against `target`: all of
+    them, or only `select` (dbt selection syntax)."""
     _export_motherduck_token()
     if not run_dbt(["deps"]):
         raise RuntimeError("dbt deps failed")
-    if not run_dbt(["build", "--target", target]):
+    selection = ["--select", *select] if select else []
+    if not run_dbt(["build", "--target", target, *selection]):
         raise RuntimeError(f"dbt build failed on target {target}")
 
 

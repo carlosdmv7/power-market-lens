@@ -104,8 +104,11 @@ flowchart LR
 ### Decisions worth defending
 
 - **Raw is append-only.** Every run re-pulls the last 7 days to pick up publisher
-  revisions, and staging keeps the latest load of each interval. Re-running a load changes
-  nothing downstream; this was tested on real data by loading the same 90 days twice.
+  revisions, and staging keeps the latest load of each interval. A load stores a point
+  again only when its value changed, because ENTSO-E's document ids change on every
+  request even when the data does not
+  ([ADR-011](docs/adr/0011-append-only-what-changed.md)). Re-running a load changes
+  nothing downstream.
 - **Time is handled in one place.** UTC keys, and a single macro for local columns with
   explicit `AT TIME ZONE`. Every dbt target pins the session to UTC, because MotherDuck
   otherwise inherits the machine's zone (Madrid on a laptop, UTC on a runner)
@@ -118,6 +121,13 @@ flowchart LR
   `main`. CI builds every pull request in its own `ci_*` schemas. The history since
   January 2024 was backfilled through the same workflow, one quarter per run, so the
   backfill and the daily load share one code path.
+- **Unusual hours, not a blackout probability.** Hotelling T² and Q over nine variables
+  per zone (load, its forecast error, generation by group, net imports, price) flag the
+  hours furthest from the previous four weeks, and name the variables responsible. On
+  11 November 2026 it points at Red Eléctrica's load forecast, 8% too high all morning. A
+  blackout probability was rejected on evidence: the same method finds nothing unusual
+  in the hours before the Iberian blackout of 28 April 2025
+  ([ADR-008](docs/adr/0008-unusual-system-conditions-monitor.md)).
 
 ### Data quality
 
@@ -163,12 +173,17 @@ Everything runs on free tiers. Measured on 2026-11-15:
 | Prefect Cloud | Free tier, a small deployment quota shared across projects | Run history only; zero deployments (ADR-002) |
 | Streamlit Community Cloud | Public apps; an idle app goes to sleep | The app wakes on the first visit, which takes a few seconds |
 
-What grows is raw. Every run re-pulls the last seven days, so a normal day
-appends about 345,000 rows across the four raw tables, most of them copies of
-points already stored. At that rate storage stays far below the 10 GB for
-years, but staging re-ranks the whole of raw on every build, so build time
-and compute grow with it. Appending only rows that changed is the planned
-fix ([review](docs/review-2026-11.md), proposal 7.1).
+What grows is raw, and compute is the limit that binds first. MotherDuck reported
+its daily compute limit on 2026-11-15 and 2026-11-16. The account is shared, so
+that is everything run that day, not this pipeline alone, and past the limit
+queries slow down: a build that took 39 minutes of node time at the limit took 5.7
+the same evening without it. Until 2026-11-16 every run re-pulled seven days and
+appended all of it, nearly all copies of points already stored. Raw generation
+held 17.5 million rows for 3.6 million hourly mart rows, and staging ranks all of
+them on every build. Since [ADR-011](docs/adr/0011-append-only-what-changed.md) a
+run appends only new and revised points: 23,070 rows on its first prod run,
+against 163,786 the night before. The copies already stored stay until
+someone decides to remove them.
 
 ## Quickstart
 
@@ -204,8 +219,8 @@ docs/adr/                architecture decision records
 |---|---|
 | 0 (done) | Foundations, and a Spain-only slice: day-ahead prices and generation, loaded daily |
 | 1 (done) | All bidding zones, load, cross-border flows, technology mapping and emission factors, a 2–3 year backfill; map and zone-mix pages ([summary](docs/phase-1-summary.md)) |
-| **2 (next)** | MetricFlow metrics (renewable share, carbon intensity, average price, spread); household price composition from Eurostat and the Spanish PVPC from ESIOS |
-| 3 | Day-ahead price forecast for Spain: leakage-safe features, rolling-origin backtests against a naive baseline, prediction intervals, SHAP drivers; a monitor of unusual system conditions per zone (PCA, Hotelling T² and Q, [ADR-008](docs/adr/0008-unusual-system-conditions-monitor.md)) |
+| **2 (closing)** | Household price composition from Eurostat (done: the Households page); MetricFlow metrics: renewable share, carbon intensity, average price, spread (in review); the Spanish PVPC from ESIOS (deferred: it needs an API token). **Exit criterion: two weeks without anyone touching the pipeline** |
+| 3 | Day-ahead price forecast for Spain: leakage-safe features, rolling-origin backtests against a naive baseline, prediction intervals, SHAP drivers. The monitor of unusual system conditions planned here ([ADR-008](docs/adr/0008-unusual-system-conditions-monitor.md)) was built ahead of the phase and is on the zone page |
 | 4 | Slim CI with deferral to the prod manifest, dbt docs on GitHub Pages, a case study |
 
 ## Limitations
