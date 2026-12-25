@@ -1,0 +1,88 @@
+version: 2
+
+models:
+  - name: stg_battery__schedules
+    description: >
+      Battery schedules, deduplicated to the latest version (ADR-013).
+      Grain: strategy × run type × hour.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [strategy, run_type, hour_start_utc]
+      # The physical rules the optimiser promises, checked on what was stored.
+      - dbt_utils.expression_is_true:
+          name: battery_never_charges_and_discharges_in_the_same_hour
+          arguments:
+            expression: "charge_mwh = 0 or discharge_mwh = 0"
+    columns:
+      - name: strategy
+        description: >-
+          Which prices the optimiser was given: perfect_foresight (the published
+          ones), naive (same local hour a week earlier) or fixed_hours (the same
+          hours every day).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [perfect_foresight, naive, fixed_hours]
+      - name: run_type
+        description: backtest (planned afterwards) or live (planned before the auction closed).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [backtest, live]
+      - name: hour_start_utc
+        description: Start of the delivery hour, UTC.
+        data_tests:
+          - not_null
+      - name: charge_mwh
+        description: Energy bought in the hour, before losses, MWh.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: discharge_mwh
+        description: Energy sold in the hour, MWh.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: soc_mwh
+        description: Energy stored at the end of the hour, MWh.
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: price_forecast_eur_mwh
+        description: >-
+          Price the strategy expected, EUR/MWh. Null for fixed_hours, which
+          expects no price.
+      - name: wear_cost_eur_per_mwh
+        description: Wear cost the schedule was made with, EUR per MWh sold.
+        data_tests:
+          - not_null
+      - name: loaded_at
+        description: When the kept version was loaded, UTC.
+
+unit_tests:
+  - name: test_stg_battery_schedules_keeps_the_latest_version
+    description: >
+      A schedule planned again replaces the earlier one; the same hour of
+      another strategy or run type is a different row.
+    model: stg_battery__schedules
+    given:
+      - input: source('battery', 'schedules')
+        rows:
+          - {strategy: naive, run_type: backtest, hour_start_utc: "2026-07-03 10:00:00+00", charge_mwh: 1, _loaded_at: "2026-07-04 10:00:00+00"}
+          - {strategy: naive, run_type: backtest, hour_start_utc: "2026-07-03 10:00:00+00", charge_mwh: 0, _loaded_at: "2026-07-05 10:00:00+00"}
+          - {strategy: naive, run_type: live, hour_start_utc: "2026-07-03 10:00:00+00", charge_mwh: 0.5, _loaded_at: "2026-07-02 09:00:00+00"}
+          - {strategy: fixed_hours, run_type: backtest, hour_start_utc: "2026-07-03 10:00:00+00", charge_mwh: 0.25, _loaded_at: "2026-07-04 10:00:00+00"}
+    expect:
+      rows:
+        - {strategy: naive, run_type: backtest, charge_mwh: 0}
+        - {strategy: naive, run_type: live, charge_mwh: 0.5}
+        - {strategy: fixed_hours, run_type: backtest, charge_mwh: 0.25}

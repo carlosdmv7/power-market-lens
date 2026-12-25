@@ -7,7 +7,7 @@ here, not as a silently different forecast later.
 from datetime import date
 from pathlib import Path
 import tomllib
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -24,6 +24,25 @@ class BatteryRules(_Config):
     round_trip_efficiency: float = Field(gt=0, le=1)
     max_cycles_per_day: float = Field(gt=0)
     wear_cost_eur_per_mwh: float = Field(ge=0)
+
+
+class BacktestConfig(_Config):
+    first_day: date
+
+
+LocalHour = Annotated[int, Field(ge=0, le=23)]
+
+
+class FixedHours(_Config):
+    charge: tuple[LocalHour, ...] = Field(min_length=1)
+    discharge: tuple[LocalHour, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _charges_before_it_sells(self) -> Self:
+        # The battery starts each day empty, so any other order sells nothing.
+        if max(self.charge) >= min(self.discharge):
+            raise ValueError("every charge hour must come before the first discharge hour")
+        return self
 
 
 class WeatherPoint(_Config):
@@ -51,6 +70,8 @@ class WeatherConfig(_Config):
 
 class BatteryConfig(_Config):
     battery: BatteryRules
+    backtest: BacktestConfig
+    fixed_hours: FixedHours
     weather: WeatherConfig
 
 

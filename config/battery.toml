@@ -1,5 +1,5 @@
 # The virtual battery's single configuration file (ADR-013): the battery's own
-# rules, and the weather forecasts it reads.
+# rules, the baselines it is compared with, and the weather forecasts it reads.
 
 [battery]
 power_mw = 1.0       # limit at the grid connection, for charging and discharging
@@ -9,6 +9,19 @@ round_trip_efficiency = 0.85
 # One cycle is the capacity discharged once, counted per local delivery day.
 max_cycles_per_day = 1.0
 wear_cost_eur_per_mwh = 10.0  # per MWh discharged
+
+[backtest]
+# First delivery day planned. The first with the weather forecasts (below), so
+# that the baselines and the forecast can be compared over the same days.
+first_day = 2024-03-08
+
+# The strategy that forecasts nothing: the same local hours every day. Chosen
+# from the usual shape of a Spanish day (solar at midday, demand in the evening)
+# before looking at any result. Do not tune them to the backtest: that would be
+# hindsight, and would flatter a baseline that is meant to be simple.
+[fixed_hours]
+charge = [13, 14, 15]   # 2 MWh stored need 2.35 hours at 1 MW
+discharge = [20, 21]
 
 [weather]
 # Open-Meteo's name for ECMWF's global model at 0.25 degrees. Of the four models
