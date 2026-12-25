@@ -77,7 +77,10 @@ platform itself (transparency.entsoe.eu) before suspecting the loader.
 
 GitHub dropped or delayed the scheduled runs, or disabled the schedule (it
 does after 60 days without repository activity; re-enable it in the Actions
-tab). Start a run by hand:
+tab). Since ADR-012 a run that ends before the prices are out schedules its
+own next attempt, so look at the **Auction wait** workflow too: a wait still
+sleeping is expected, and a failed one is not reported anywhere else
+(`gh run list --workflow auction-wait.yml --limit 3`). Start a run by hand:
 
 ```bash
 gh run list --workflow pipeline.yml --limit 3     # make sure none is queued or running
@@ -102,6 +105,9 @@ Prod is written only by the Pipeline workflow on `main`. Never run a flow or
   One run handles about a quarter for all zones within its timeout. If a
   slice times out, re-run only the zones it did not reach with
   `-f zones="NL PT"`.
+
+`-f entities=weather_forecasts` loads only the weather forecasts, without a
+request to ENTSO-E.
 
 Backfills are safe to repeat: raw is append-only and staging keeps the latest
 load of each interval, so loading a range twice changes nothing downstream. A

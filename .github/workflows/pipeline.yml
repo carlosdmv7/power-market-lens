@@ -15,6 +15,9 @@ on:
   # A scheduled run passes --skip-if-done: the first attempt that finds
   # tomorrow's prices missing does the work, the others exit in seconds. That
   # also retries a late auction. A scheduled run targets main, in daily mode.
+  # In December 2026 GitHub fired one or two of the six slots a day, often the
+  # next morning, so a run that ends before the prices are out also schedules
+  # its own next attempt through the Auction wait workflow (ADR-012).
   schedule:
     - cron: "37 12-22/2 * * *"
   workflow_dispatch:
@@ -35,6 +38,17 @@ on:
           Zone codes separated by spaces, e.g. "NL PT" (backfill only; empty
           means all). Re-runs the zones a timed-out slice did not reach.
         required: false
+      entities:
+        description: >-
+          What to load, separated by spaces, e.g. "weather_forecasts"
+          (backfill only; empty means everything).
+        required: false
+      skip_if_done:
+        description: >-
+          Daily only: exit in seconds when tomorrow's prices are already built,
+          like a scheduled attempt. Set by the Auction wait workflow (ADR-012).
+        type: boolean
+        default: false
 
 concurrency:
   group: pipeline
@@ -49,6 +63,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60  # backstop only: the working steps time out first
+    outputs:
+      next_attempt: ${{ steps.next.outputs.at }}
     env:
       APP_ENV: prod
       MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
@@ -100,13 +116,30 @@ jobs:
         timeout-minutes: 45
         env:
           EVENT: ${{ github.event_name }}
-        # A manual run always refreshes; only the scheduled attempts may skip.
+          SKIP_IF_DONE: ${{ inputs.skip_if_done || false }}
+        # A manual run always refreshes; scheduled attempts may skip. The
+        # retries Auction wait starts also skip while ENTSO-E has nothing new
+        # for the missing zones, so a retry costs no dbt build (ADR-012).
         run: |
-          if [ "$EVENT" = schedule ]; then
+          if [ "$SKIP_IF_DONE" = true ]; then
+            uv run python -m power_market_lens.flows.daily --skip-if-done --only-when-published
+          elif [ "$EVENT" = schedule ]; then
             uv run python -m power_market_lens.flows.daily --skip-if-done
           else
             uv run python -m power_market_lens.flows.daily
           fi
+
+      # Tomorrow's prices not built yet (the run came before the auction, or
+      # the auction is late): when to try again. Python writes `at=` to
+      # $GITHUB_OUTPUT itself; stdout is not captured, because anything else
+      # printed there (MotherDuck's compute-limit warning, on 13 Dec 2026)
+      # would become the time. Runs after a failed refresh too: a transient
+      # ENTSO-E error must not end the day's retries.
+      - name: Decide the next attempt
+        id: next
+        if: ${{ !cancelled() && (inputs.mode || 'daily') == 'daily' }}
+        timeout-minutes: 5
+        run: uv run python -m power_market_lens.flows.handover
 
       - name: Backfill
         if: inputs.mode == 'backfill'
@@ -115,16 +148,17 @@ jobs:
           START: ${{ inputs.start }}
           END: ${{ inputs.end }}
           ZONES: ${{ inputs.zones }}
+          ENTITIES: ${{ inputs.entities }}
         # A slice loads zone by zone in code order, so one that hits the job
         # timeout leaves the last zones unloaded; --zones re-runs only those.
-        # $ZONES is deliberately unquoted: one argument per zone code.
+        # $ZONES and $ENTITIES are split on purpose: one argument per code.
         run: |
-          if [ -n "$ZONES" ]; then
-            # shellcheck disable=SC2086
-            uv run python -m power_market_lens.flows.backfill --start "$START" --end "$END" --zones $ZONES
-          else
-            uv run python -m power_market_lens.flows.backfill --start "$START" --end "$END"
-          fi
+          args=(--start "$START" --end "$END")
+          read -ra zones <<< "$ZONES"
+          read -ra entities <<< "$ENTITIES"
+          if [ "${#zones[@]}" -gt 0 ]; then args+=(--zones "${zones[@]}"); fi
+          if [ "${#entities[@]}" -gt 0 ]; then args+=(--entities "${entities[@]}"); fi
+          uv run python -m power_market_lens.flows.backfill "${args[@]}"
 
       # dbt's own record of the build: which models and tests ran, how long
       # each took and which failed (run_results.json), the compiled project
@@ -144,6 +178,29 @@ jobs:
             transform/target/sources.json
           if-no-files-found: ignore
           retention-days: 30
+
+  # Schedules the next attempt itself (ADR-012): GitHub's scheduler fires few
+  # of the slots above, and late. workflow_dispatch does not go through it,
+  # and is one of the two events the job token may trigger.
+  hand_over:
+    name: Hand over to a later attempt
+    needs: run
+    # After a failed run too (a transient ENTSO-E error on 14 and 15 Dec 2026
+    # ended the retries, and Italy's prices arrived the next morning); never
+    # after a cancelled one.
+    if: ${{ !cancelled() && needs.run.outputs.next_attempt != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Auction wait workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AT: ${{ needs.run.outputs.next_attempt }}
+        run: |
+          echo "Next attempt at $AT"
+          gh workflow run auction-wait.yml --repo "$GITHUB_REPOSITORY" --ref main -f until="$AT"
 
   # Any ending but success opens an incident issue (or comments on the open
   # one): a failure, a timeout, or a cancellation, which GitHub itself never

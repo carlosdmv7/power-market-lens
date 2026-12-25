@@ -25,7 +25,7 @@ Intraday or real-time markets, modelling national subsidies, any AI assistant (s
 |---|---|
 | Language | Python 3.13 (if a key library fails to install, propose falling back to 3.12 via an ADR) |
 | Tooling | uv, ruff, sqlfluff, pre-commit, pytest, Pydantic |
-| Sources | ENTSO-E Transparency Platform (entsoe-py), REE ESIOS, Open-Meteo (including the Historical Forecast API), Eurostat; gas/CO2 via yfinance only if reliable |
+| Sources | ENTSO-E Transparency Platform (entsoe-py), REE ESIOS, Open-Meteo (Previous Runs API), Eurostat; gas/CO2 via yfinance only if reliable |
 | Warehouse | MotherDuck free plan, databases `power_dev` and `power_prod` |
 | Transformations | dbt-duckdb: staging → intermediate → marts |
 | Quality | dbt generic and singular tests, dbt unit tests, dbt-expectations, source freshness |
@@ -55,14 +55,18 @@ Intraday or real-time markets, modelling national subsidies, any AI assistant (s
 - Every model and column has a description; keys have `unique` and `not_null` tests.
 
 ## Forecasting rules
-- Only features available before the day-ahead gate closure (12:00 CET on D-1): day-ahead load and renewable forecasts, and weather forecasts (Open-Meteo Historical Forecast API for backtests). Never use realized values of the target day.
-- Evaluate with rolling-origin backtests against a naive baseline (same hour last week). Report MAE overall and by hour and season, plus interval coverage.
+- Only features available before the day-ahead gate closure (12:00 CET on D-1): calendar, prices up to D-1, and weather forecasts issued 48 hours ahead (Open-Meteo Previous Runs API, ADR-014). Never use realized load, generation or weather of D or D-1.
+- Never use ENTSO-E's day-ahead wind and solar forecasts: they may be published after the auction closes. Its day-ahead load forecast stays out until its publication times for Spain are checked.
+- The forecast is judged by the virtual battery it drives (ADR-013). Headline: capture ratio, as a ratio of sums, never a mean of daily ratios. MAE is secondary. Evaluate with rolling-origin backtests against a naive baseline (same hour last week).
+- Backtest and live results are never mixed in one total or one chart line.
 - SHAP explains the model, not causality; word it that way in the app.
 
 ## Key decisions (initial ADRs)
 - ADR-001: MotherDuck over BigQuery. Google Cloud required a EUR 25 prepayment; MotherDuck is free and already familiar.
 - ADR-002: Prefect executed via GitHub Actions. Free tier, already familiar, Prefect acquired Dagster in July 2026; execution on GitHub Actions avoids depending on the free tier's managed compute.
 - ADR-003: Time, DST and resolution conventions (as above).
+- ADR-013: The Spanish forecast ships first as a virtual battery; intervals and SHAP come later.
+- ADR-014: Weather features are forecasts issued 48 hours ahead, from the Previous Runs API.
 - ADR-008: A monitor of unusual system conditions, built alongside Phase 3; a blackout probability was rejected as infeasible with these data.
 
 ## Commands

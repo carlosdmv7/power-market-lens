@@ -17,6 +17,8 @@ from power_market_lens.ingest.entsoe_client import EntsoeAuthError, EntsoeClient
 
 FIXTURES = Path(__file__).parents[1] / "ingest" / "fixtures" / "entsoe"
 EUROSTAT = Path(__file__).parents[1] / "ingest" / "fixtures" / "eurostat"
+OPEN_METEO = Path(__file__).parents[1] / "ingest" / "fixtures" / "open_meteo"
+WEATHER_ROWS = 9 * 30  # the recorded response: 9 points, 30 complete hours
 
 
 class _ReplayRawClient:
@@ -63,6 +65,12 @@ def wired(monkeypatch, tmp_path):
             lambda dataset: json.loads((EUROSTAT / f"recorded_{dataset.code}.json").read_text())
         ),
     )
+    weather = OPEN_METEO / "recorded_previous_runs_2024-03-07_2024-03-08.json"
+    monkeypatch.setattr(
+        tasks,
+        "make_open_meteo_fetch",
+        lambda: lambda *_: json.loads(weather.read_text(encoding="utf-8")),
+    )
     return database, dbt_calls
 
 
@@ -79,6 +87,7 @@ def test_daily_refresh_loads_both_entities_then_builds_dbt(wired):
         "ES/crossborder_flows": 4 * 92,  # ES-PT and ES-FR, both directions
         "eurostat/nrg_pc_204": 3706,
         "eurostat/nrg_pc_204_c": 3481,
+        "open-meteo/weather_forecasts": WEATHER_ROWS,
     }
     assert dbt_calls == [
         ["deps"],
@@ -92,6 +101,31 @@ def test_daily_refresh_loads_both_entities_then_builds_dbt(wired):
     )
     assert len(run_ids) == 1
     assert run_ids[0][0] != "manual"  # the Prefect flow-run id
+
+
+def test_a_weather_backfill_asks_entsoe_for_nothing(wired, monkeypatch):
+    monkeypatch.setattr(tasks, "make_client", lambda _: pytest.fail("ENTSO-E was asked"))
+
+    counts = backfill(date(2024, 3, 8), date(2024, 3, 8), entities=["weather_forecasts"])
+
+    assert counts == {"open-meteo/weather_forecasts": WEATHER_ROWS}
+
+
+def test_a_failed_weather_load_does_not_hold_back_the_market_data(wired, monkeypatch):
+    _, dbt_calls = wired
+
+    def down(*_):
+        raise ConnectionError("Open-Meteo is down")
+
+    monkeypatch.setattr(tasks, "make_open_meteo_fetch", lambda: down)
+    monkeypatch.setattr(
+        tasks, "load_weather_entity", tasks.load_weather_entity.with_options(retries=0)
+    )
+
+    with pytest.raises(RuntimeError, match="open-meteo/weather_forecasts"):
+        daily_refresh(zones=["ES"], trailing_days=7)
+
+    assert ["build", "--target", "dev"] in dbt_calls
 
 
 def test_repeating_a_backfill_stores_nothing_twice(wired):
@@ -342,12 +376,68 @@ def test_a_failed_check_never_skips_the_refresh(wired, monkeypatch):
     def broken(*_):
         raise RuntimeError("MotherDuck unavailable")
 
-    monkeypatch.setattr(daily, "tomorrows_prices_built", broken)
+    monkeypatch.setattr(daily, "zones_missing_tomorrow", broken)
 
     counts = daily_refresh(zones=["ES"], trailing_days=1, skip_if_done=True)
 
     assert counts["ES/day_ahead_prices"] == 100
     assert ["build", "--target", "dev"] in dbt_calls
+
+
+def test_a_retry_skips_while_entsoe_has_nothing_new(wired, monkeypatch):
+    # ADR-012: a retry Auction wait started builds nothing until the missing
+    # zones' prices are published, so it costs no dbt build.
+    database, dbt_calls = wired
+    _marts_with_prices_through(database, "2000-01-01")
+    asked = []
+    monkeypatch.setattr(
+        daily, "tomorrows_prices_published", lambda zones, now: asked.append(zones) or []
+    )
+
+    counts = daily_refresh(zones=["ES"], skip_if_done=True, only_when_published=True)
+
+    assert counts == {}
+    assert asked == [["ES"]]
+    assert dbt_calls == []
+
+
+PRICE_BUILD = [
+    "build", "--target", "dev",
+    "--select", "+fct_day_ahead_price_hourly", "+fct_day_ahead_price_quarter_hourly",
+]  # fmt: skip
+
+
+def test_a_retry_loads_only_the_published_prices_and_builds_only_the_price_marts(
+    wired, monkeypatch
+):
+    # Retries doing the full refresh spent MotherDuck's daily compute in
+    # December 2026; a retry is about tomorrow's prices, nothing else.
+    database, dbt_calls = wired
+    _marts_with_prices_through(database, "2000-01-01")
+    monkeypatch.setattr(daily, "tomorrows_prices_published", lambda zones, now: zones)
+    monitored = []
+    monkeypatch.setattr(tasks.monitor_job, "run", lambda con: monitored.append(True) or 0)
+
+    counts = daily_refresh(zones=["ES"], skip_if_done=True, only_when_published=True)
+
+    assert counts == {"ES/day_ahead_prices": 100}  # no other entity, no Eurostat
+    assert dbt_calls == [["deps"], PRICE_BUILD]  # no full build, no freshness check
+    assert monitored == []
+
+
+def test_a_retry_loads_the_prices_when_entsoe_cannot_be_asked(wired, monkeypatch):
+    database, dbt_calls = wired
+    _marts_with_prices_through(database, "2000-01-01")
+
+    def broken(*_):
+        raise RuntimeError("ENTSO-E unavailable")
+
+    monkeypatch.setattr(daily, "tomorrows_prices_published", broken)
+
+    counts = daily_refresh(zones=["ES"], skip_if_done=True, only_when_published=True)
+
+    assert counts == {"ES/day_ahead_prices": 100}
+    assert dbt_calls == [["deps"], PRICE_BUILD]
 
 
 def test_eurostat_is_appended_once_per_published_version(wired):

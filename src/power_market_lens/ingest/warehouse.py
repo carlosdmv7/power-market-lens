@@ -5,7 +5,7 @@ Raw is append-only (ADR-003): a load inserts rows stamped with the same
 updated or deleted. Staging keeps the latest version of each point.
 
 Every run re-pulls a trailing week to catch revisions, and almost none of it
-has changed. For the ENTSO-E tables a load therefore appends only the points
+has changed. For the ENTSO-E and weather tables a load therefore appends only the points
 that are new, or whose values differ from the latest version already stored
 (ADR-011): raw still records every revision, without one copy per pull.
 
@@ -29,6 +29,7 @@ from power_market_lens.ingest.models import (
     HouseholdPriceComponentRow,
     HouseholdPriceRow,
     TotalLoadRow,
+    WeatherForecastRow,
 )
 
 log = logging.getLogger(__name__)
@@ -124,11 +125,26 @@ RAW_TABLES: dict[str, tuple[type[BaseModel], str]] = {
         source_updated_at timestamptz not null,
         """,
     ),
+    "open_meteo_weather_forecasts": (
+        WeatherForecastRow,
+        """
+        point_id varchar not null,
+        latitude double not null,
+        longitude double not null,
+        weather_model varchar not null,
+        valid_hour_utc timestamptz not null,
+        lead_time_hours smallint not null,
+        wind_speed_100m_kmh double not null,
+        shortwave_radiation_wm2 double not null,
+        temperature_2m_c double not null,
+        """,
+    ),
 }
 
 METADATA_FIELDS = ("_loaded_at", "_source", "_window_start", "_window_end", "_run_id")
 
-# Per ENTSO-E table: the columns that identify a point (staging deduplicates
+# Per table: the columns that identify a point, exactly one of them its time
+# (the only one ending in _utc) (staging deduplicates
 # on the same ones; a test keeps them equal), and the values that make a
 # version of it. document_mrid and document_created_at are left out: ENTSO-E
 # issues both per request, not per revision. Six pulls of the same day carried
@@ -155,6 +171,17 @@ POINT_KEYS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "entsoe_crossborder_flows": (
         ("out_zone_eic", "in_zone_eic", "period_start_utc", "resolution_minutes"),
         ("flow_mw",),
+    ),
+    # The coordinates count as values: moving a point is a new version of it.
+    "open_meteo_weather_forecasts": (
+        ("point_id", "weather_model", "valid_hour_utc", "lead_time_hours"),
+        (
+            "latitude",
+            "longitude",
+            "wind_speed_100m_kmh",
+            "shortwave_radiation_wm2",
+            "temperature_2m_c",
+        ),
     ),
 }
 
@@ -239,14 +266,15 @@ def _changed_rows_insert(
     """An INSERT of the batch rows whose point is new, or whose values differ
     from the point's latest stored version.
 
-    The latest versions are read only where the batch lies: its zones (the
-    first key column) and its time span, bounds DuckDB can use to skip the
+    The latest versions are read only where the batch lies: its zones or points
+    (the first key column) and its time span, bounds DuckDB can use to skip the
     row groups of other loads instead of reading the whole table.
     """
     keys, values = POINT_KEYS[table]
     scope = keys[0]
-    zones = sorted(batch[scope].unique())
-    first, last = batch["period_start_utc"].min(), batch["period_start_utc"].max()
+    (time_column,) = (key for key in keys if key.endswith("_utc"))
+    scopes = sorted(batch[scope].unique())
+    first, last = batch[time_column].min(), batch[time_column].max()
     sql = f"""
         insert into {RAW_SCHEMA}.{table} ({", ".join(columns)})
         select {", ".join(f"b.{c}" for c in columns)}
@@ -254,8 +282,8 @@ def _changed_rows_insert(
         left join (
             select {", ".join([*keys, *values])}
             from {RAW_SCHEMA}.{table}
-            where {scope} in ({", ".join("?" for _ in zones)})
-                and period_start_utc between ? and ?
+            where {scope} in ({", ".join("?" for _ in scopes)})
+                and {time_column} between ? and ?
             qualify row_number() over (
                 partition by {", ".join(keys)} order by _loaded_at desc
             ) = 1
@@ -264,7 +292,7 @@ def _changed_rows_insert(
         where stored.{scope} is null
             or {" or ".join(f"b.{v} is distinct from stored.{v}" for v in values)}
     """  # noqa: S608 - identifiers come from POINT_KEYS, values are parameters
-    return sql, [*zones, first.to_pydatetime(), last.to_pydatetime()]
+    return sql, [*scopes, first.to_pydatetime(), last.to_pydatetime()]
 
 
 if __name__ == "__main__":

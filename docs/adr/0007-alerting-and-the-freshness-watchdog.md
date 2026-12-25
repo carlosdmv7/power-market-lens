@@ -85,3 +85,19 @@ seconds and proves nothing about what broke.
 - The watchdog job needs `issues: write` and reads `power_prod` with the same
   MotherDuck token as the pipeline; a read-only token would be the tighter
   choice once one is created.
+
+## Amendment (2026-12-20): today's prices by the morning, not by midnight
+
+The watchdog ran right after Brussels midnight and again in the morning. In
+December 2026 the midnight run made most of the alerts: on 2, 10, 11, 15
+and 19 Dec it caught prices that were a few hours late, because GitHub had
+started the Pipeline late (ADR-012) or ENTSO-E had published Italy late. By
+the morning every one of those days had its prices. Each alert still meant
+an incident comment, a diagnosis and often a code change. For a portfolio
+app that nobody uses at 00:30, that cost more than it caught.
+
+The checks now run at 06:23 and 14:23 UTC: the rule (every zone has
+today's prices, newest load under 36 hours) is the same, asked a few hours
+later. A day whose prices never arrive is still reported the same morning.
+The project aims to run two weeks at a time without anyone touching it
+(README, roadmap), and alerts that clear themselves work against that.
