@@ -18,6 +18,14 @@ class _Config(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class BatteryRules(_Config):
+    power_mw: float = Field(gt=0)
+    capacity_mwh: float = Field(gt=0)
+    round_trip_efficiency: float = Field(gt=0, le=1)
+    max_cycles_per_day: float = Field(gt=0)
+    wear_cost_eur_per_mwh: float = Field(ge=0)
+
+
 class WeatherPoint(_Config):
     id: str
     latitude: float = Field(ge=-90, le=90)
@@ -42,6 +50,7 @@ class WeatherConfig(_Config):
 
 
 class BatteryConfig(_Config):
+    battery: BatteryRules
     weather: WeatherConfig
 
 
