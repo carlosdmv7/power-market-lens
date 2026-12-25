@@ -138,8 +138,9 @@ metrics:
   - name: day_ahead_price_spread
     label: Day-ahead price spread (EUR/MWh)
     description: >
-      Highest minus lowest hourly price in the period: what a battery could
-      earn per MWh moved from the cheapest hour to the dearest, before losses.
+      Highest minus lowest hourly price in the period and group. A measure of
+      price range, not of battery profit: the dearest hour may come before the
+      cheapest, or weeks after it (ADR-013 computes the profit).
     type: derived
     type_params:
       expr: max_price - min_price
