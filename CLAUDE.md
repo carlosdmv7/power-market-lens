@@ -32,6 +32,7 @@ Intraday or real-time markets, modelling national subsidies, any AI assistant (s
 | Semantic layer | MetricFlow for metric definitions; the app reads materialized marts |
 | Orchestration | Prefect Cloud free tier for flow logic and observability, executed by a scheduled GitHub Actions workflow |
 | ML | LightGBM + SHAP; prediction intervals via quantile regression or conformal prediction |
+| Battery schedule | SciPy (`milp`), one optimiser for every strategy (ADR-013) |
 | App | Streamlit Community Cloud (public app) |
 | CI | GitHub Actions: ruff, sqlfluff, pytest, dbt build (slim CI with deferral to the prod manifest) |
 | Docs | README, ADRs, dbt docs on GitHub Pages, case study with screenshots and a GIF |

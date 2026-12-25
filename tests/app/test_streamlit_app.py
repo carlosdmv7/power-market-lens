@@ -107,6 +107,47 @@ def add_monitor(path: Path) -> None:
     con.close()
 
 
+def add_battery(path: Path) -> None:
+    """Two backtested days. Naive captures 50 of 100, then 150 of 300: 50% as a
+    ratio of sums. Fixed hours loses 20, then captures 180: 40%, where the mean
+    of the daily ratios would be 20%. A live row must not reach the page."""
+    con = duckdb.connect(path)
+    con.execute("set TimeZone = 'UTC'")
+    con.execute(
+        """
+        create table marts.fct_battery_profit_daily as
+        select strategy, run_type, cast(day as date) as delivery_date_local,
+               2.0 as discharged_mwh, profit as net_profit_eur,
+               best as perfect_foresight_net_profit_eur, cast(null as double) as mae_eur_mwh
+        from (
+            values ('perfect_foresight', 'backtest', '2026-10-15', 100.0, 100.0),
+                   ('perfect_foresight', 'backtest', '2026-10-16', 300.0, 300.0),
+                   ('naive', 'backtest', '2026-10-15', 50.0, 100.0),
+                   ('naive', 'backtest', '2026-10-16', 150.0, 300.0),
+                   ('naive', 'live', '2026-10-16', 9999.0, 300.0),
+                   ('fixed_hours', 'backtest', '2026-10-15', -20.0, 100.0),
+                   ('fixed_hours', 'backtest', '2026-10-16', 180.0, 300.0)
+        ) as v(strategy, run_type, day, profit, best)
+        """
+    )
+    # Only naive's last day has hours: buys at 13:00 local, sells at 20:00.
+    con.execute(
+        """
+        create table marts.fct_battery_schedule_hourly as
+        select 'naive' as strategy, 'backtest' as run_type, hour_start_utc, delivery_date_local,
+               utc_offset_minutes,
+               case when delivery_hour_local = 13 then 1.0 else 0.0 end as charge_mwh,
+               case when delivery_hour_local = 20 then 0.85 else 0.0 end as discharge_mwh,
+               case when delivery_hour_local between 13 and 19 then 0.85 else 0.0 end as soc_mwh,
+               price_eur_mwh,
+               (discharge_mwh - charge_mwh) * price_eur_mwh - 10 * discharge_mwh as net_profit_eur
+        from marts.fct_day_ahead_price_hourly
+        where zone_code = 'ES' and delivery_date_local = date '2026-10-16'
+        """
+    )
+    con.close()
+
+
 def make_warehouse(path: Path, with_data: bool | None) -> None:
     """with_data None: a database where dbt has never built the marts."""
     con = duckdb.connect(path)
@@ -208,11 +249,12 @@ def run_page(tmp_path, monkeypatch):
         noisy_load: bool = False,
         households: bool = False,
         monitor: bool = False,
+        battery: bool = False,
         query: dict[str, str] | None = None,
     ) -> AppTest:
         warehouse = (
             tmp_path
-            / f"{with_data}-{zone}-{interchange}-{noisy_load}-{households}-{monitor}.duckdb"
+            / f"{with_data}-{zone}-{interchange}-{noisy_load}-{households}-{monitor}-{battery}.duckdb"
         )
         make_warehouse(warehouse, with_data)
         if interchange:
@@ -221,6 +263,8 @@ def run_page(tmp_path, monkeypatch):
             add_households(warehouse)
         if monitor:
             add_monitor(warehouse)
+        if battery:
+            add_battery(warehouse)
         if noisy_load:
             # DE-LU's forecast alternates 15% above and below the actual.
             con = duckdb.connect(warehouse)
@@ -511,3 +555,39 @@ def test_households_page_before_the_marts_exist_explains_itself(run_page):
     assert not at.exception
     assert not at.error
     assert "Household prices are not in the warehouse yet" in at.info[0].value
+
+
+def test_battery_page_captures_as_a_ratio_of_sums_and_leaves_live_out(run_page):
+    at = run_page(with_data=True, page="views/battery.py", battery=True)
+
+    assert not at.exception
+    assert not at.error
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics == {
+        "Perfect foresight": "€400",
+        "Same hour last week": "€200",
+        "Fixed hours": "€160",
+    }
+    captions = [c.value for c in at.caption]
+    assert "Captures 50.0% of the possible profit" in captions
+    assert "Captures 40.0% of the possible profit" in captions
+    assert len(at.get("vega_lite_chart")) == 3  # the running total, the day's price and energy
+    assert at.date_input[0].value.isoformat() == "2026-10-16"
+    # Sells 0.85 at 58, buys 1 at 51 (18:00 and 11:00 UTC), pays 8.50 of wear.
+    assert any("Lost **€10.20**" in m.value for m in at.markdown)
+
+
+def test_battery_page_says_when_a_day_was_not_planned(run_page):
+    at = run_page(with_data=True, page="views/battery.py", battery=True)
+    at.date_input[0].set_value(date(2026, 10, 15)).run()
+
+    assert not at.exception
+    assert any("This day was not planned" in i.value for i in at.info)
+
+
+def test_battery_page_before_the_backtest_explains_itself(run_page):
+    at = run_page(with_data=True, page="views/battery.py")
+
+    assert not at.exception
+    assert not at.error
+    assert "not in the warehouse yet" in at.info[0].value

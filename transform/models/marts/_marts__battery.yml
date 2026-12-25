@@ -1,0 +1,199 @@
+version: 2
+
+models:
+  - name: fct_battery_schedule_hourly
+    config:
+      contract:
+        enforced: true
+    description: >
+      What each battery strategy did in each hour and what it earned at the
+      published Spanish day-ahead price (ADR-013). A simulation: grid fees,
+      taxes and imbalance costs are left out. Never add backtest and live rows.
+      Grain: strategy × run type × UTC hour.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [strategy, run_type, hour_start_utc]
+    columns:
+      - name: strategy
+        data_type: varchar
+        description: perfect_foresight, naive or fixed_hours (see stg_battery__schedules).
+        data_tests:
+          - not_null
+      - name: run_type
+        data_type: varchar
+        description: backtest or live.
+        data_tests:
+          - not_null
+      - name: zone_code
+        data_type: varchar
+        description: Bidding zone the battery trades in, always ES.
+        data_tests:
+          - not_null
+      - name: hour_start_utc
+        data_type: timestamp with time zone
+        description: Start of the delivery hour, UTC.
+        data_tests:
+          - not_null
+      - name: delivery_date_local
+        data_type: date
+        description: Delivery date in Spanish local time.
+        data_tests:
+          - not_null
+      - name: delivery_hour_local
+        data_type: bigint
+        description: Local hour of day, 0–23. Repeats 2 in October and skips it in March.
+      - name: utc_offset_minutes
+        data_type: integer
+        description: Local time minus UTC at that hour, minutes.
+      - name: hours_in_delivery_day
+        data_type: integer
+        description: Hours in the local delivery day, 23, 24 or 25.
+      - name: charge_mwh
+        data_type: double
+        description: Energy bought in the hour, before losses, MWh.
+      - name: discharge_mwh
+        data_type: double
+        description: Energy sold in the hour, MWh.
+      - name: soc_mwh
+        data_type: double
+        description: Energy stored at the end of the hour, MWh.
+      - name: price_forecast_eur_mwh
+        data_type: double
+        description: Price the strategy expected, EUR/MWh. Null when it expects none.
+      - name: price_eur_mwh
+        data_type: double
+        description: Published day-ahead price, EUR/MWh. Null until it is published.
+      - name: sales_eur
+        data_type: double
+        description: Energy sold times the published price, EUR. Negative at negative prices.
+      - name: purchases_eur
+        data_type: double
+        description: Energy bought times the published price, EUR. Negative when paid to consume.
+      - name: wear_cost_eur
+        data_type: double
+        description: Energy sold times the wear cost the schedule was made with, EUR.
+      - name: net_profit_eur
+        data_type: double
+        description: Sales minus purchases minus wear, EUR. Null until the price is published.
+
+  - name: fct_battery_profit_daily
+    config:
+      contract:
+        enforced: true
+    description: >
+      Net profit of each battery strategy per local delivery day, beside perfect
+      foresight's. The capture ratio of a period is sum(net_profit_eur) /
+      sum(perfect_foresight_net_profit_eur), never a mean of daily ratios.
+      Only days planned and priced in full. Never add backtest and live rows.
+      Grain: strategy × run type × local day.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [strategy, run_type, delivery_date_local]
+      # Beating perfect foresight is impossible, so it means a wrong sign, a
+      # misaligned hour or a schedule older than the prices. The last one heals
+      # when the backtest runs again after a price revision, so a few days warn.
+      - dbt_utils.expression_is_true:
+          name: no_battery_strategy_beats_perfect_foresight
+          arguments:
+            expression: "net_profit_eur <= perfect_foresight_net_profit_eur + 0.01"
+          config:
+            warn_if: ">0"
+            error_if: ">7"
+    columns:
+      - name: strategy
+        data_type: varchar
+        description: perfect_foresight, naive or fixed_hours (see stg_battery__schedules).
+        data_tests:
+          - not_null
+      - name: run_type
+        data_type: varchar
+        description: backtest or live.
+        data_tests:
+          - not_null
+      - name: zone_code
+        data_type: varchar
+        description: Bidding zone the battery trades in, always ES.
+      - name: delivery_date_local
+        data_type: date
+        description: Delivery date in Spanish local time.
+        data_tests:
+          - not_null
+      - name: charged_mwh
+        data_type: double
+        description: Energy bought in the day, before losses, MWh.
+      - name: discharged_mwh
+        data_type: double
+        description: Energy sold in the day, MWh.
+      - name: sales_eur
+        data_type: double
+        description: Income from the energy sold, EUR.
+      - name: purchases_eur
+        data_type: double
+        description: Cost of the energy bought, EUR.
+      - name: wear_cost_eur
+        data_type: double
+        description: Wear cost of the energy sold, EUR.
+      - name: net_profit_eur
+        data_type: double
+        description: Sales minus purchases minus wear, EUR.
+        data_tests:
+          - not_null
+      - name: perfect_foresight_net_profit_eur
+        data_type: double
+        description: What perfect foresight earned the same day, EUR. The capture ratio's denominator.
+        data_tests:
+          - not_null
+      - name: mae_eur_mwh
+        data_type: double
+        description: >-
+          Mean absolute error of the expected prices, EUR/MWh. Null for
+          fixed_hours. Secondary: the capture ratio is the headline (ADR-013).
+
+unit_tests:
+  - name: test_battery_money_is_calculated_at_the_published_price
+    description: >
+      Buying at a negative price earns money, wear is paid on sales only, and
+      an hour with no published price has no profit yet instead of zero.
+    model: fct_battery_schedule_hourly
+    given:
+      - input: ref('stg_battery__schedules')
+        rows:
+          - {strategy: naive, run_type: live, hour_start_utc: "2026-07-03 11:00:00+00", charge_mwh: 1, discharge_mwh: 0, price_forecast_eur_mwh: 5, wear_cost_eur_per_mwh: 10}
+          - {strategy: naive, run_type: live, hour_start_utc: "2026-07-03 19:00:00+00", charge_mwh: 0, discharge_mwh: 0.85, price_forecast_eur_mwh: 90, wear_cost_eur_per_mwh: 10}
+          - {strategy: naive, run_type: live, hour_start_utc: "2026-07-03 20:00:00+00", charge_mwh: 0, discharge_mwh: 0.5, price_forecast_eur_mwh: 90, wear_cost_eur_per_mwh: 10}
+      - input: ref('fct_day_ahead_price_hourly')
+        rows:
+          - {zone_code: ES, hour_start_utc: "2026-07-03 11:00:00+00", price_eur_mwh: -4}
+          - {zone_code: ES, hour_start_utc: "2026-07-03 19:00:00+00", price_eur_mwh: 100}
+          - {zone_code: PT, hour_start_utc: "2026-07-03 20:00:00+00", price_eur_mwh: 100}
+      - input: ref('bidding_zones')
+        rows:
+          - {zone_code: ES, timezone: Europe/Madrid}
+          - {zone_code: PT, timezone: Europe/Lisbon}
+    expect:
+      rows:
+        - {delivery_hour_local: 13, purchases_eur: -4, wear_cost_eur: 0, net_profit_eur: 4}
+        - {delivery_hour_local: 21, purchases_eur: 0, wear_cost_eur: 8.5, net_profit_eur: 76.5}
+        - {delivery_hour_local: 22, purchases_eur: null, wear_cost_eur: 5, net_profit_eur: null}
+
+  - name: test_battery_days_count_only_when_complete
+    description: >
+      A live day is set against the backtested perfect foresight of the same
+      day; a day with an hour still unpriced does not appear.
+    model: fct_battery_profit_daily
+    given:
+      - input: ref('fct_battery_schedule_hourly')
+        rows:
+          # Two-hour days keep the case readable.
+          - {strategy: perfect_foresight, run_type: backtest, zone_code: ES, delivery_date_local: 2026-07-03, hours_in_delivery_day: 2, price_forecast_eur_mwh: 10, price_eur_mwh: 10, net_profit_eur: -10}
+          - {strategy: perfect_foresight, run_type: backtest, zone_code: ES, delivery_date_local: 2026-07-03, hours_in_delivery_day: 2, price_forecast_eur_mwh: 90, price_eur_mwh: 90, net_profit_eur: 60}
+          - {strategy: naive, run_type: live, zone_code: ES, delivery_date_local: 2026-07-03, hours_in_delivery_day: 2, price_forecast_eur_mwh: 20, price_eur_mwh: 10, net_profit_eur: -10}
+          - {strategy: naive, run_type: live, zone_code: ES, delivery_date_local: 2026-07-03, hours_in_delivery_day: 2, price_forecast_eur_mwh: 70, price_eur_mwh: 90, net_profit_eur: 40}
+          - {strategy: naive, run_type: live, zone_code: ES, delivery_date_local: 2026-07-04, hours_in_delivery_day: 2, price_forecast_eur_mwh: 20, price_eur_mwh: 10, net_profit_eur: -10}
+          - {strategy: naive, run_type: live, zone_code: ES, delivery_date_local: 2026-07-04, hours_in_delivery_day: 2, price_forecast_eur_mwh: 70, price_eur_mwh: null, net_profit_eur: null}
+    expect:
+      rows:
+        - {strategy: perfect_foresight, run_type: backtest, delivery_date_local: 2026-07-03, net_profit_eur: 50, perfect_foresight_net_profit_eur: 50, mae_eur_mwh: 0}
+        - {strategy: naive, run_type: live, delivery_date_local: 2026-07-03, net_profit_eur: 30, perfect_foresight_net_profit_eur: 50, mae_eur_mwh: 15}

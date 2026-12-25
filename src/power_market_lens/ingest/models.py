@@ -126,3 +126,21 @@ class WeatherForecastRow(_Row):
     wind_speed_100m_kmh: float
     shortwave_radiation_wm2: float
     temperature_2m_c: float
+
+
+class BatteryScheduleRow(_Row):
+    """One hour of a battery schedule, as a strategy planned it (ADR-013).
+
+    Produced here, not fetched, but kept like any other raw entity: a schedule
+    is a decision, and what was decided must not change when the code does.
+    """
+
+    strategy: Literal["perfect_foresight", "naive", "fixed_hours"]
+    # Never added together: a backtest knows which ideas survived it.
+    run_type: Literal["backtest", "live"]
+    hour_start_utc: AwareDatetime
+    charge_mwh: float
+    discharge_mwh: float
+    soc_mwh: float  # stored at the end of the hour
+    price_forecast_eur_mwh: float | None  # None: the strategy forecasts no price
+    wear_cost_eur_per_mwh: float  # the assumption the schedule was made with
