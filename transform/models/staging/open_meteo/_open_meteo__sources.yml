@@ -1,0 +1,49 @@
+version: 2
+
+sources:
+  - name: open_meteo
+    description: >
+      Open-Meteo weather forecasts with a fixed lead time (Previous Runs API),
+      appended by the Python loader when new or changed (ADR-014). Data by
+      Open-Meteo.com, CC BY 4.0.
+    schema: raw
+    tables:
+      - name: weather_forecasts
+        identifier: open_meteo_weather_forecasts
+        description: One row per point, hour and lead time, per version loaded.
+        config:
+          # Like day-ahead prices, these reach into tomorrow, so a healthy
+          # table is "fresh into the future".
+          loaded_at_field: valid_hour_utc
+          freshness:
+            warn_after: {count: 12, period: hour}
+            error_after: {count: 36, period: hour}
+        columns:
+          - name: point_id
+            description: Weather point, as named in config/battery.toml.
+          - name: latitude
+            description: Latitude requested, degrees.
+          - name: longitude
+            description: Longitude requested, degrees.
+          - name: weather_model
+            description: Open-Meteo's name for the weather model.
+          - name: valid_hour_utc
+            description: The time the forecast is for, UTC.
+          - name: lead_time_hours
+            description: How long before that time the forecast was issued, nominally.
+          - name: wind_speed_100m_kmh
+            description: Wind speed at 100 m, km/h.
+          - name: shortwave_radiation_wm2
+            description: Mean solar radiation over the hour ending at valid_hour_utc, W/m².
+          - name: temperature_2m_c
+            description: Air temperature at 2 m, °C.
+          - name: _loaded_at
+            description: When the loader appended the batch, UTC. Same for every row of a batch.
+          - name: _source
+            description: Source of the batch, open-meteo:previous-runs.
+          - name: _window_start
+            description: Start of the window the load requested, UTC.
+          - name: _window_end
+            description: End of the window the load requested, UTC (exclusive).
+          - name: _run_id
+            description: Prefect flow-run id of the load, or a label for manual runs.

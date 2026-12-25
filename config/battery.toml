@@ -1,0 +1,60 @@
+# The virtual battery's single configuration file (ADR-013). The battery rules
+# join it with the optimiser; today it holds the weather forecasts it reads.
+
+[weather]
+# Open-Meteo's name for ECMWF's global model at 0.25 degrees. Of the four models
+# probed on 2026-12-24 it is the one with no gaps in any of the three variables
+# that is also a single model, not a blend whose members can change.
+model = "ecmwf_ifs025"
+# Forecast this long before the hour it describes (Previous Runs API). 24 is not
+# safe: for the last hours of day D it was issued after the auction for D closed.
+lead_time_hours = 48
+# First full UTC day with all three variables at every point.
+first_day = 2024-03-08
+
+# Where the weather that moves the Spanish price happens. The model has one
+# value per 0.25 degree cell (about 25 km), so a point stands for a region.
+[[weather.points]]
+id = "zaragoza"      # wind: Ebro valley
+latitude = 41.65
+longitude = -0.88
+
+[[weather.points]]
+id = "burgos"        # wind: northern Castilla y Leon
+latitude = 42.34
+longitude = -3.70
+
+[[weather.points]]
+id = "lugo"          # wind: Galicia
+latitude = 43.30
+longitude = -7.70
+
+[[weather.points]]
+id = "albacete"      # wind and solar: eastern Castilla-La Mancha
+latitude = 38.99
+longitude = -1.86
+
+[[weather.points]]
+id = "badajoz"       # solar: Extremadura
+latitude = 38.88
+longitude = -6.97
+
+[[weather.points]]
+id = "ciudad_real"   # solar: southern Castilla-La Mancha
+latitude = 38.99
+longitude = -3.93
+
+[[weather.points]]
+id = "sevilla"       # solar, and summer cooling demand: Andalucia
+latitude = 37.39
+longitude = -5.98
+
+[[weather.points]]
+id = "madrid"        # temperature-driven demand
+latitude = 40.42
+longitude = -3.70
+
+[[weather.points]]
+id = "barcelona"     # temperature-driven demand
+latitude = 41.39
+longitude = 2.17

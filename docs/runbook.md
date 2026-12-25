@@ -51,9 +51,12 @@ A healthy daily run takes 7 to 23 minutes. A timeout means requests were
 hanging. Check the log for which load was running, and whether ENTSO-E is
 answering at all. The next scheduled attempt retries by itself.
 
-### `dbt build failed on target prod`
+### `dbt build failed: a model or a test`
 
-Find the failing node in the log (`grep "FAIL "`) or in `run_results.json`.
+The run went on to the monitor and the freshness check, then failed. Models
+downstream of a failed test were not rebuilt (since 27 Nov 2026 a generation
+gap kept the mix mart stale), so act within a day. Find the failing node in
+the log (`grep "FAIL "`) or in `run_results.json`.
 
 - **`complete_local_days_*`**: a local day is missing hours. Re-request that
   zone and day from ENTSO-E before deciding anything. If the publisher does
@@ -74,7 +77,10 @@ platform itself (transparency.entsoe.eu) before suspecting the loader.
 
 GitHub dropped or delayed the scheduled runs, or disabled the schedule (it
 does after 60 days without repository activity; re-enable it in the Actions
-tab). Start a run by hand:
+tab). Since ADR-012 a run that ends before the prices are out schedules its
+own next attempt, so look at the **Auction wait** workflow too: a wait still
+sleeping is expected, and a failed one is not reported anywhere else
+(`gh run list --workflow auction-wait.yml --limit 3`). Start a run by hand:
 
 ```bash
 gh run list --workflow pipeline.yml --limit 3     # make sure none is queued or running
@@ -99,6 +105,9 @@ Prod is written only by the Pipeline workflow on `main`. Never run a flow or
   One run handles about a quarter for all zones within its timeout. If a
   slice times out, re-run only the zones it did not reach with
   `-f zones="NL PT"`.
+
+`-f entities=weather_forecasts` loads only the weather forecasts, without a
+request to ENTSO-E.
 
 Backfills are safe to repeat: raw is append-only and staging keeps the latest
 load of each interval, so loading a range twice changes nothing downstream. A

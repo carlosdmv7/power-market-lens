@@ -1,0 +1,50 @@
+"""The virtual battery's configuration, read from `config/battery.toml`.
+
+Validated at load: a misspelt key or a lead time the API does not offer fails
+here, not as a silently different forecast later.
+"""
+
+from datetime import date
+from pathlib import Path
+import tomllib
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+CONFIG_FILE = Path(__file__).resolve().parents[3] / "config" / "battery.toml"
+
+
+class _Config(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class WeatherPoint(_Config):
+    id: str
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class WeatherConfig(_Config):
+    model: str
+    # Whole days: the Previous Runs API offers lead times of 1 to 7 days. One
+    # day is refused because it is issued after the auction closes for the last
+    # hours of the delivery day (ADR-014).
+    lead_time_hours: int = Field(ge=48, le=168, multiple_of=24)
+    first_day: date
+    points: tuple[WeatherPoint, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _ids_are_unique(self) -> Self:
+        ids = [point.id for point in self.points]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"repeated weather point id in {ids}")
+        return self
+
+
+class BatteryConfig(_Config):
+    weather: WeatherConfig
+
+
+def load_battery_config(path: Path = CONFIG_FILE) -> BatteryConfig:
+    with path.open("rb") as file:
+        return BatteryConfig.model_validate(tomllib.load(file))
