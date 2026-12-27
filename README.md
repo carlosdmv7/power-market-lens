@@ -154,9 +154,16 @@ low-carbon share, and carbon intensity. Any of them can be queried at any grain 
 zone attribute:
 
 ```bash
-cd transform && uv run mf query --metrics renewable_share,carbon_intensity_g_per_kwh \
-  --group-by metric_time__month,zone__country_name
+cd transform
+uv run --env-file ../.env dbt parse  # once: writes the manifest mf reads
+uv run --env-file ../.env mf query --metrics renewable_share,carbon_intensity_g_per_kwh \
+  --group-by metric_time__month,zone__country_name \
+  --where "{{ TimeDimension('metric_time', 'day') }} between '2026-09-01' and '2026-09-30'"
 ```
+
+Filter dates with `--where` on the day, as above, not with `--start-time` / `--end-time`.
+MetricFlow 0.15 cuts the end time to midnight, so `--end-time 2026-09-30` silently drops 23
+of September's 720 hours, and `2026-10-01` adds one of October's.
 
 Shares and intensities are ratios of sums, weighted by production, never averages of
 hourly ratios. For Spain in September 2026 the difference is visible: renewables were

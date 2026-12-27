@@ -7,6 +7,10 @@ version: 2
 #
 # Shares and intensities are ratios of sums, never averages of hourly ratios:
 # averaging hourly shares would weigh a quiet night like a peak hour.
+#
+# To limit dates, use `mf query --where` on the day of metric_time, never
+# --end-time: MetricFlow 0.15 cuts it to midnight and drops the last day's
+# other 23 hours (README, "Metrics, defined once").
 
 models:
   - name: metricflow_time_spine_hour
