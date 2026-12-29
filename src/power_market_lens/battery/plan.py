@@ -35,10 +35,17 @@ from power_market_lens.ingest.warehouse import append_rows, connect, ensure_raw_
 log = logging.getLogger(__name__)
 
 SPAIN = ZoneInfo("Europe/Madrid")
+# Before this the weather runs a plan needs are not reliably published. The job
+# also starts after late pipeline runs, just past midnight.
+PLAN_FROM = time(6, 0)
 GATE_CLOSURE = time(12, 0)  # SDAC, Brussels time, which Madrid shares
 
 
-class TooLate(RuntimeError):
+class NotNow(RuntimeError):
+    """Outside the hours in which a plan can be made."""
+
+
+class TooLate(NotNow):
     """The auction has closed: a plan made now would prove nothing."""
 
 
@@ -47,6 +54,17 @@ def local_hours(day: date) -> list[datetime]:
     start = datetime.combine(day, time(0), tzinfo=SPAIN).astimezone(UTC)
     end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=SPAIN).astimezone(UTC)
     return [start + timedelta(hours=h) for h in range(int((end - start).total_seconds() // 3600))]
+
+
+def check_time(now: datetime) -> date:
+    """The day to plan, or an error outside 06:00-12:00 in Madrid."""
+    local = now.astimezone(SPAIN)
+    tomorrow = local.date() + timedelta(days=1)
+    if local.time() < PLAN_FROM:
+        raise NotNow(f"plans are made from {PLAN_FROM:%H:%M}, it is {local:%H:%M}")
+    if local.time() >= GATE_CLOSURE:
+        raise TooLate(f"the auction for {tomorrow} closed at 12:00, it is {local:%H:%M}")
+    return tomorrow
 
 
 def recorded(con: duckdb.DuckDBPyConnection, day: date) -> bool:
@@ -74,8 +92,7 @@ def run(
     if recorded(con, tomorrow):
         log.info("The plan for %s is already recorded", tomorrow)
         return 0
-    if local_now.time() >= GATE_CLOSURE:
-        raise TooLate(f"the auction for {tomorrow} closed at 12:00, it is {local_now:%H:%M}")
+    check_time(now)
 
     prices, features = read_inputs(con, config, tomorrow)
     days = by_day(prices)
@@ -84,11 +101,12 @@ def run(
     if local_now.date() not in days:
         raise RuntimeError(f"today's prices ({local_now.date()}) are missing: nothing to plan from")
     row = features.loc[[pd.Timestamp(tomorrow)]]
-    if row[["base", "wind", "sun"]].isna().any(axis=None):
+    clock = [hour.astimezone(SPAIN).hour for hour in hours]
+    # Only the hours the day has: 02:00 does not exist when the clocks go forward.
+    if row.droplevel("day").loc[clock, ["base", "wind", "sun"]].isna().any(axis=None):
         raise RuntimeError(f"the weather forecast or recent prices for {tomorrow} are incomplete")
 
     model = rolling_forecast(features, tomorrow, tomorrow).loc[pd.Timestamp(tomorrow)]
-    clock = [hour.astimezone(SPAIN).hour for hour in hours]
     week_before = day_prices(days[tomorrow - NAIVE_LAG])
     believed: dict[Strategy, list[float]] = {
         "naive": naive_prices(clock, week_before),
@@ -120,7 +138,7 @@ def main() -> None:
     run_id = f"plan-{now:%Y%m%dT%H%M%SZ}"
     with connect(settings) as con:
         try:
-            if not recorded(con, now.astimezone(SPAIN).date() + timedelta(days=1)):
+            if not recorded(con, check_time(now)):
                 # Tomorrow's weather, as forecast 48 hours ahead. The pipeline
                 # loads it too, but only in the afternoon.
                 window = daily_windows(now, trailing_days=3).day_ahead
@@ -133,7 +151,7 @@ def main() -> None:
                     run_id=run_id,
                 )
             log.info("%d rows", run(con, config, now, run_id=run_id))
-        except TooLate as reason:
+        except NotNow as reason:
             # Not a failure to retry: today's record simply has a gap.
             log.warning("No plan recorded: %s", reason)
 

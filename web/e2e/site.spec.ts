@@ -31,6 +31,18 @@ test("an earlier plan can be opened", async ({ page }) => {
   expect(await page.locator(".kicker").textContent()).not.toBe(before);
 });
 
+test("tomorrow's plan has no real profit until its prices are out", async ({ page }) => {
+  // The newest day of the sample is a live plan, recorded before the auction.
+  await page.goto("");
+  const real = page.locator(".figures div", { hasText: "Real profit" }).locator("dd");
+  await expect(page.locator(".kicker")).toContainText("before the auction");
+  await expect(real).toHaveText("—");
+  await expect(page.getByRole("heading", { name: "How the plan did" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Previous day" }).click();
+  await expect(real).toContainText("€");
+  await expect(page.getByRole("heading", { name: "How the plan did" })).toBeVisible();
+});
+
 test("a bigger battery earns more, in proportion, and the ranking has every zone", async ({ page }) => {
   await page.goto("simulator/");
   await expect(page.locator(".rank li")).toHaveCount(12);

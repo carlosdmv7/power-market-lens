@@ -58,10 +58,14 @@ def weather_features(weather: pd.DataFrame, timezone: str) -> pd.DataFrame:
         values=["wind_speed_100m_kmh", "shortwave_radiation_wm2", "temperature_2m_c"],
     ).sort_index()
     hourly.index = pd.DatetimeIndex(hourly.index).tz_convert("UTC")
+    # Every hour to the end of the last UTC day, even those not published yet.
+    end = hourly.index[-1].normalize() + pd.Timedelta(hours=23)
+    hourly = hourly.reindex(pd.date_range(hourly.index[0], end, freq="h", name="valid_hour_utc"))
     # 22:00 and 23:00 UTC are interpolated towards a run started on D-1, which
     # the live job may not have yet: they take the 21:00 value (ADR-014).
     late = hourly.index.hour >= 22
-    hourly = hourly.mask(pd.Series(late, index=hourly.index), axis=0).ffill(limit=2)
+    earlier = hourly.mask(pd.Series(late, index=hourly.index), axis=0).ffill(limit=2)
+    hourly = hourly.where(pd.Series(~late, index=hourly.index), earlier, axis=0)
 
     wind = hourly["wind_speed_100m_kmh"]
     # Radiation is the mean of the hour ending at its timestamp.

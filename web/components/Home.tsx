@@ -11,12 +11,10 @@ import { Why } from "./Why";
 export function Home({ plans, captured }: { plans: Plan[]; captured: { model: number; average: number; days: number } }) {
   const [index, setIndex] = useState(0);
   const plan = plans[index]!;
-  const known = plan.price.every((p) => p !== null);
-  const earn = (charge: number[], discharge: number[], prices: (number | null)[]) => profit({ charge, discharge }, prices as number[], plan.wear);
-  const expected = earn(plan.charge, plan.discharge, plan.forecast);
-  const real = known ? earn(plan.charge, plan.discharge, plan.price) : null;
-  const best = known ? earn(plan.best_charge, plan.best_discharge, plan.price) : null;
-  const average = known ? earn(plan.average_charge, plan.average_discharge, plan.price) : null;
+  // Real money comes from dbt. Only the expectation is worked out here.
+  const expected = profit(plan, plan.forecast, plan.wear);
+  const { model: real, average, best } = plan.profit;
+  const known = real !== null && average !== null && best !== null;
   const buys = spans(plan.hour, plan.charge);
   const sells = spans(plan.hour, plan.discharge);
 
@@ -35,7 +33,7 @@ export function Home({ plans, captured }: { plans: Plan[]; captured: { model: nu
         </div>
         <dl className="figures">
           <div><dt>Expected profit</dt><dd>{eur(expected)}</dd></div>
-          <div><dt>Real profit</dt><dd>{real === null ? "—" : eur(real)}</dd><small>{real === null ? "Prices come out after the auction" : `of ${eur(best!)} possible that day`}</small></div>
+          <div><dt>Real profit</dt><dd>{!known ? "—" : eur(real)}</dd><small>{!known ? "Prices come out after the auction" : `of ${eur(best!)} possible that day`}</small></div>
           <div><dt>Model, all days</dt><dd>{pct(captured.model)}</dd><small>of the possible profit, {num(captured.days)} days tested</small></div>
           <div><dt>7-day average, all days</dt><dd>{pct(captured.average)}</dd><small>the simple rule it has to beat</small></div>
         </dl>

@@ -6,7 +6,7 @@ import pytest
 from power_market_lens.battery import forecast
 from power_market_lens.battery.backtest import run as backtest
 from power_market_lens.battery.config import load_battery_config
-from power_market_lens.battery.plan import TooLate, local_hours, run
+from power_market_lens.battery.plan import NotNow, TooLate, local_hours, run
 from tests.battery.market import fill_market
 
 CONFIG = load_battery_config()
@@ -70,3 +70,23 @@ def test_the_live_plan_equals_the_backtest_of_the_same_day(con):
 )
 def test_a_day_has_its_real_number_of_hours(day, hours):
     assert len(local_hours(day)) == hours
+
+
+def test_just_after_midnight_it_waits_for_the_morning(con):
+    """A late pipeline run starts the job at 00:38 in Madrid: too soon for the weather."""
+    with pytest.raises(NotNow, match="06:00"):
+        run(con, CONFIG, datetime(2026, 3, 27, 23, 38, tzinfo=UTC))
+
+
+def test_it_plans_the_day_the_clocks_go_forward(con):
+    fill_market(con, "2026-01-01", "2026-03-28")
+    assert run(con, CONFIG, datetime(2026, 3, 28, 8, 0, tzinfo=UTC)) == 4 * 23
+
+
+def test_the_last_utc_hours_of_weather_may_be_missing(con):
+    """22:00 and 23:00 UTC wait for a later weather run and are never used (ADR-014)."""
+    con.execute(
+        "delete from raw.open_meteo_weather_forecasts "
+        "where valid_hour_utc >= timestamptz '2026-03-28 22:00:00+00'"
+    )
+    assert run(con, CONFIG, MORNING) == 4 * 24

@@ -16,6 +16,7 @@ export type Plan = {
   average_charge: number[];
   average_discharge: number[];
   wear: number;
+  profit: { model: number | null; average: number | null; best: number | null };
   why?: Record<Driver, number[]>;
 };
 export type Driver = "wind" | "sun" | "temperature" | "neighbours" | "calendar" | "recent_prices";

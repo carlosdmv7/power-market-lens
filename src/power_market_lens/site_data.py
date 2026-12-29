@@ -133,7 +133,16 @@ def plans(con: duckdb.DuckDBPyConnection, config: BatteryConfig) -> dict:
     newest = model["day"].max()
     # A day planned live shows the live plan, the one that was really recorded.
     live_days = set(model.loc[model["run_type"] == "live", "day"])
-    band = price_band(model)
+    # Backtest rows only: they cover every day, and the two are never mixed.
+    band = price_band(model[model["run_type"] == "backtest"])
+    scored = {
+        (run_type, strategy, day): round(eur, 2)
+        for run_type, strategy, day, eur in con.execute(
+            "select run_type, strategy, delivery_date_local, net_profit_eur "
+            "from marts.fct_battery_profit_daily where zone_code = ?",
+            [ZONE],
+        ).fetchall()
+    }
 
     _, features = read_inputs(con, config, newest)
     booster = forecast.fit(
@@ -173,6 +182,12 @@ def plans(con: duckdb.DuckDBPyConnection, config: BatteryConfig) -> dict:
             "average_charge": _numbers(average["charge_mwh"], 4),
             "average_discharge": _numbers(average["discharge_mwh"], 4),
             "wear": float(rows["wear"].iloc[0]),
+            # Calculated in dbt, like all of the battery's money. None until scored.
+            "profit": {
+                "model": scored.get((run_type, "model", day)),
+                "average": scored.get((run_type, "week_average", day)),
+                "best": scored.get(("backtest", "perfect_foresight", day)),
+            },
         }
         # Only this month's days: earlier plans came from an earlier model.
         if (day.year, day.month) == (newest.year, newest.month):
@@ -183,7 +198,7 @@ def plans(con: duckdb.DuckDBPyConnection, config: BatteryConfig) -> dict:
 
 def price_band(model: pd.DataFrame) -> pd.DataFrame:
     """Where 80% of recent prices fell around the forecast, per local hour."""
-    known = model.dropna(subset=["price"]).drop_duplicates("hour_start_utc", keep="last")
+    known = model.dropna(subset=["price"])
     recent = known[known["day"] > known["day"].max() - timedelta(days=BAND_DAYS)]
     hour = recent["hour_start_utc"].dt.tz_convert("Europe/Madrid").dt.hour
     return (recent["price"] - recent["forecast"]).groupby(hour).quantile([0.1, 0.9]).unstack()

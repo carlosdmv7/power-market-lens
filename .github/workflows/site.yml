@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # to see whether the pipeline is running
 
 concurrency:
   group: site
@@ -37,7 +38,7 @@ jobs:
     # A failed pipeline may have left marts that did not pass their tests.
     if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       APP_ENV: prod
       MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
@@ -60,6 +61,19 @@ jobs:
         id: plan
         continue-on-error: true
         run: uv run python -m power_market_lens.battery.plan
+
+      # Both workflows rebuild the battery marts. They cannot share a concurrency
+      # group: GitHub keeps one waiting run per group and cancels the others, so
+      # this one could cancel a pipeline run. A pipeline that starts after this
+      # check loads data for minutes before it reaches dbt.
+      - name: Wait for a running pipeline
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while [ "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow pipeline.yml --status in_progress --json databaseId --jq length)" != 0 ]; do
+            echo "The pipeline is running"; sleep 20
+          done
 
       # Every day the first time, the last ten afterwards.
       - name: Score past days
