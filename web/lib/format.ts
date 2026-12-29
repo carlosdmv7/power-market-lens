@@ -19,15 +19,19 @@ export const fullDay = (day: string) =>
   at(day).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export const clock = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
 
+/** The stretches of hours where a schedule does something, `to` not included. */
+export function runs(amounts: number[]): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  amounts.forEach((v, i) => {
+    if (v <= 1e-6) return;
+    const last = out.at(-1);
+    if (last?.to === i) last.to = i + 1;
+    else out.push({ from: i, to: i + 1 });
+  });
+  return out;
+}
+
 /** "12:00–14:00" for the hours where a schedule does something. */
 export function spans(hours: number[], amounts: number[]): string {
-  const out: string[] = [];
-  for (let i = 0; i < amounts.length; i++) {
-    if (amounts[i]! <= 1e-6) continue;
-    let end = i;
-    while (end + 1 < amounts.length && amounts[end + 1]! > 1e-6) end++;
-    out.push(`${clock(hours[i]!)}–${clock(hours[end]! + 1)}`);
-    i = end;
-  }
-  return out.join(" and ");
+  return runs(amounts).map((r) => `${clock(hours[r.from]!)}–${clock(hours[r.to - 1]! + 1)}`).join(" and ");
 }

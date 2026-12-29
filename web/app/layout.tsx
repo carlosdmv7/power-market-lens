@@ -5,7 +5,7 @@ import { readData } from "@/lib/files";
 import { fullDay } from "@/lib/format";
 import type { Meta } from "@/lib/data";
 
-const about = "A simulated battery that plans tomorrow's trades in the Spanish power market before the auction, and shows how each plan did.";
+const about = "When should a battery buy and sell electricity tomorrow? A daily plan for Spain, made before the prices are known and scored afterwards.";
 export const metadata: Metadata = {
   title: { default: "Power Market Lens: what should a battery do tomorrow?", template: "%s · Power Market Lens" },
   description: about,

@@ -1,6 +1,6 @@
 # Power Market Lens
 
-### Why does electricity cost what it costs in Europe?
+### When should a battery buy and sell electricity tomorrow?
 
 [![CI](https://github.com/carlosdmv7/power-market-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/carlosdmv7/power-market-lens/actions/workflows/ci.yml)
 [![Pipeline](https://github.com/carlosdmv7/power-market-lens/actions/workflows/pipeline.yml/badge.svg)](https://github.com/carlosdmv7/power-market-lens/actions/workflows/pipeline.yml)
@@ -8,69 +8,49 @@
 ![Python](https://img.shields.io/badge/python-3.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Live app: [power-market-lens-carlosdmv7.streamlit.app](https://power-market-lens-carlosdmv7.streamlit.app/)**
+**Live site: [carlosdmv7.github.io/power-market-lens](https://carlosdmv7.github.io/power-market-lens/)**
 
-Every day, Europe's day-ahead auction sets tomorrow's electricity price, quarter-hour by
-quarter-hour. The same megawatt-hour can be close to free at lunchtime and cost almost a hundred times
-more in the evening. The price is published as a list of numbers, with nothing next to it
-to explain it.
+On 22 September 2026, electricity in Spain cost EUR 3 per MWh at 13:00 and EUR 282 at 20:00.
+A battery earns money from that difference: it charges in cheap hours and sells in expensive
+ones. The catch is that it must bid **the day before**, when nobody knows the prices.
 
-Power Market Lens puts the price next to what was producing the power at that hour. It is
-built to grow into a platform that explains day-ahead prices across European bidding zones:
-the generation mix, the drivers of the price, what households actually pay, and a day-ahead
-price forecast for Spain.
+Every morning this project forecasts tomorrow's prices, plans the hours for a simulated
+1 MW / 2 MWh battery, saves the plan before the auction closes at 12:00, and scores it
+against the real prices once they are published.
 
-> **Phase 1 of a five-phase roadmap is complete.** Twelve bidding zones (Spain, Portugal,
-> France, Germany–Luxembourg, the Netherlands and Italy's seven zones) from January 2024,
-> loaded daily from ENTSO-E: day-ahead prices (hourly and quarter-hourly), generation by
-> technology with renewable share and lifecycle carbon intensity, load against the TSO's
-> forecast, and cross-border flows. Household prices and the price forecast come next
-> ([roadmap](#roadmap), [Phase 1 summary](docs/phase-1-summary.md)).
+![The plan for one day: when to charge and sell, the expected and real price, and the profit](docs/img/plan.png)
 
----
+### Does it work?
 
-### What should a battery do tomorrow?
+| Plan | What it does | Share of the maximum profit, 2025–2026 |
+|---|---|---|
+| **The model** | forecasts prices from weather and recent prices | **95.1%** |
+| 7-day average | expects the average of the last seven days | 94.0% |
+| Same hour last week | expects last week's prices again | 89.9% |
+| Same hours every day | never looks at a price | 87.9% |
 
-The site in [`web/`](web/) turns the platform into one decision. Each morning a model
-forecasts tomorrow's Spanish prices and plans when a 1 MW / 2 MWh battery should buy and
-sell. The plan is saved before the auction closes, then scored against the real prices.
+The maximum is what the battery would earn if it knew every price in advance. These are 728
+backtested days; live plans are counted apart. The model misses prices by far less than the
+average (15 against 25 EUR/MWh) but earns only a little more, because a battery needs the
+right hours, not the right price.
 
-| Plan | Share of the possible profit, 2025–2026 |
+### What is on the site
+
+| Page | Question it answers |
 |---|---|
-| **LightGBM model** | **95.1%** |
-| Average of the last seven days | 94.0% |
-| Same hour last week | 89.9% |
+| The plan | When should the battery charge and sell, what should it earn, and why does the model expect those prices? |
+| Does it work? | How much of the maximum did each plan earn, and on which days did it fail? |
+| Your battery | What would a battery of another size, or in another country, earn in a year? |
+| Europe map | Why does the same hour cost EUR 8 in one country and EUR 195 in another? |
+| How it works | What is the method, what does it leave out and what is it built with? |
 
-The model misses prices by far less than the average (15 against 25 EUR/MWh) and earns only
-a little more, because a battery needs the right hours, not the right price. The site also
-replans a year in twelve markets as you change the battery, in the browser, and replays two
-weeks of European prices and flows on a map ([ADR-015](docs/adr/0015-a-static-site-instead-of-streamlit.md)).
+"Power Market Lens" is the name because the battery is a lens on the market: to plan it
+well you need prices, weather, neighbours and flows, and its profit says whether you
+understood them.
 
 ```bash
 cd web && npm ci && npm run sample && npm run dev   # with a sample of real data, no token
 ```
-
-### What the platform shows
-
-> On **Tuesday 22 September 2026**, Spain's day-ahead price was **€3.01/MWh at 13:00**, when
-> solar was 66% of generation. At **20:00** it was **€282.43/MWh**: solar had fallen below
-> 3% and fossil plants supplied 40%.
->
-> Across the 2,177 hours from 21 July to 19 October 2026, the hourly price and solar's share
-> of generation have a correlation of **−0.85**. That is an observation, not a causal claim. Separating
-> the drivers properly is the forecasting model's job in Phase 3.
-
-![Spain: hourly day-ahead price above the generation mix, on one shared time axis](docs/img/spain.png)
-
-The page answers its question in one sentence before any control, then gives the week's
-renewable and low-carbon share, carbon intensity and load. Its four charts (price,
-generation by technology, demand against the day-ahead forecast, carbon intensity) share one
-time axis, so an hour sits at the same position in all of them. Any of the twelve bidding
-zones can be picked (`?zone=FR` in the URL), and times are the zone's local time. A map page
-compares one day's mean price across all twelve, with each border's net physical flow drawn
-as an arrow towards the importer:
-
-![One day's mean day-ahead price in each of the twelve bidding zones, as a map and a ranking](docs/img/map.png)
 
 ---
 
@@ -108,7 +88,11 @@ flowchart LR
     R --> S["dbt staging<br/>latest load wins"]
     S --> N["dbt intermediate<br/>hourly roll-up"]
     N --> M[("marts<br/>UTC keys + local time")]
-    M --> A["Streamlit app"]
+    W["Open-Meteo<br/>forecasts issued 48 h ahead"] --> I
+    M --> F["LightGBM<br/>tomorrow's prices"]
+    F --> O["SciPy<br/>best schedule"]
+    O -->|"plan saved before 12:00"| R
+    M --> A["Static Next.js site<br/>GitHub Pages"]
     P["Prefect flow, run daily<br/>by GitHub Actions"] -.orchestrates.-> I
     P -.-> S
 ```
@@ -119,7 +103,9 @@ flowchart LR
 | Warehouse | MotherDuck (DuckDB), `power_dev` and `power_prod` | Free tier, serverless, the same SQL locally and in the cloud ([ADR-001](docs/adr/0001-motherduck-over-bigquery.md)) |
 | Transform | dbt-duckdb: staging → intermediate → marts | Tested, documented SQL with lineage |
 | Orchestration | Prefect flows, executed by a GitHub Actions workflow | Run history and retries without a paid worker, and without spending the free tier's deployment quota ([ADR-002](docs/adr/0002-prefect-flows-run-by-github-actions.md)) |
-| App | Streamlit + Altair | Reads only materialised marts |
+| Forecast | LightGBM, SHAP | Learns from little data, trains in seconds and explains each price ([ADR-014](docs/adr/0014-weather-known-before-the-auction.md)) |
+| Plan | SciPy `milp` | The exact best schedule for the prices expected, the same for every plan compared ([ADR-013](docs/adr/0013-a-virtual-battery-first.md)) |
+| Site | Next.js, exported as static files to GitHub Pages | No server, database or token behind it, so it stays up when the pipeline fails ([ADR-015](docs/adr/0015-a-static-site-instead-of-streamlit.md)) |
 | Quality | ruff, sqlfluff, pytest, dbt data and unit tests, pre-commit | One gate locally (`make check`) and in CI |
 
 ### Decisions worth defending
@@ -217,7 +203,7 @@ Everything runs on free tiers. Measured on 2026-11-15:
 | MotherDuck | 10 GB storage, 10 hours of compute a month, per account | `power_prod` 560 MiB, `power_dev` 24 MiB. Compute is shared with my other projects, and the free plan does not break it down per database. |
 | GitHub Actions | Unmetered standard runners for public repositories | About two full Pipeline runs a day of 7 to 23 minutes, two freshness checks, CI per pull request |
 | Prefect Cloud | Free tier, a small deployment quota shared across projects | Run history only; zero deployments (ADR-002) |
-| Streamlit Community Cloud | Public apps; an idle app goes to sleep | The app wakes on the first visit, which takes a few seconds |
+| GitHub Pages | Free for public repositories | A static site of a few MB |
 
 What grows is raw, and compute is the limit that binds first. MotherDuck reported
 its daily compute limit on 2026-11-15 and 2026-11-16. The account is shared, so
@@ -254,7 +240,8 @@ Requires [uv](https://docs.astral.sh/uv/). `make help` lists every command.
 src/power_market_lens/   config, zones, ENTSO-E ingest, Prefect flows
 transform/               dbt project: seeds, staging → intermediate → marts, tests
 web/                     The public site: Next.js, static; the battery solved in the browser
-app/                     Streamlit router, pages (views/), charts, map shapes (assets/)
+app/                     The first app, in Streamlit; it goes once the site has run for two weeks:
+                         router, pages (views/), charts, map shapes (assets/)
 scripts/                 re-recording the ENTSO-E test fixtures; building the map shapes
 tests/                   pytest, mirroring src/ and app/, with recorded API fixtures
 docs/adr/                architecture decision records
@@ -267,12 +254,13 @@ docs/adr/                architecture decision records
 | 0 (done) | Foundations, and a Spain-only slice: day-ahead prices and generation, loaded daily |
 | 1 (done) | All bidding zones, load, cross-border flows, technology mapping and emission factors, a 2–3 year backfill; map and zone-mix pages ([summary](docs/phase-1-summary.md)) |
 | **2 (closing)** | Household price composition from Eurostat (done: the Households page); MetricFlow metrics: renewable share, carbon intensity, average price, spread (in review); the Spanish PVPC from ESIOS (deferred: it needs an API token). **Exit criterion: two weeks without anyone touching the pipeline** |
-| 3 | Day-ahead price forecast for Spain: leakage-safe features, rolling-origin backtests against a naive baseline, prediction intervals, SHAP drivers. The monitor of unusual system conditions planned here ([ADR-008](docs/adr/0008-unusual-system-conditions-monitor.md)) was built ahead of the phase and is on the zone page |
+| 3 (in progress) | Done: the day-ahead forecast for Spain, its backtest, the battery and the site. Left: a live record, and formal prediction intervals. The monitor of unusual system conditions planned here ([ADR-008](docs/adr/0008-unusual-system-conditions-monitor.md)) was built ahead of the phase and is on the zone page |
 | 4 | Slim CI with deferral to the prod manifest, dbt docs on GitHub Pages, a case study |
 
 ## Limitations
 
-- Household prices and the day-ahead forecast are not answered yet (Phases 2 and 3).
+- The battery is simulated: it never moves the price, and fees, taxes and its own cost are
+  left out. Its profit measures the forecast; it is not an investment case.
 - Generation is ENTSO-E's actual generation per type, as reported by the TSO. It can arrive
   late and be revised, which is why every run re-pulls a week.
 - Carbon intensity is production-based and uses IPCC AR5 lifecycle medians. AR5 has no

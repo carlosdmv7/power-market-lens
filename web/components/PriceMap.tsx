@@ -15,9 +15,25 @@ function colour(share: number): string {
 }
 const places = new Map(map.shapes.filter((s) => s.code && s.at).map((s) => [s.code!, s.at as [number, number]]));
 // One label for the seven Italian zones is enough on a small map.
+// Prices are known here for these zones only. Lines to other countries would point at nothing.
+const PRICED = new Set(map.shapes.filter((s) => s.role === "modelled").map((s) => s.code!));
 const LABELLED = new Set(["ES", "PT", "FR", "DE-LU", "NL", "IT-NORD", "IT-SUD", "IT-SARD", "IT-SICI"]);
 const local = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Brussels", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const localHour = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Brussels", hour: "2-digit", hourCycle: "h23" });
+
+/** The hour of the last two measured days when prices were furthest apart. */
+function widestHour(data: Replay): number {
+  const flows = Object.values(data.flows);
+  let end = data.hours;
+  while (end > 0 && !flows.some((mw) => mw[end - 1] != null)) end--;
+  let widest = { hour: 0, gap: -1 };
+  for (let h = Math.max(0, end - 48); h < end; h++) {
+    const prices = Object.values(data.prices).flatMap((p) => p[h] ?? []);
+    const gap = Math.max(...prices) - Math.min(...prices);
+    if (gap > widest.gap) widest = { hour: h, gap };
+  }
+  return widest.hour;
+}
 
 function Trace({ data, zone, at, onPick }: { data: Replay; zone: string; at: number; onPick: (h: number) => void }) {
   const [ref, width] = useWidth(480);
@@ -37,7 +53,7 @@ function Trace({ data, zone, at, onPick }: { data: Replay; zone: string; at: num
         <text x={0} y={11}>€/MWh</text>
         <rect x={left + (at - from) * w} width={w} y={top} height={height - top - bottom} fill="var(--petrol-900)" opacity={0.15} />
         <path d={values.map((v, i) => v === null ? "" : `${i && values[i - 1] !== null ? "L" : "M"}${left + i * w} ${y(v)}H${left + (i + 1) * w}`).join("")} fill="none" stroke="var(--rust-500)" strokeWidth={2.5} strokeLinejoin="round" />
-        {values.map((_, i) => { const h = Number(localHour.format(start + (from + i) * 3_600_000)); return h % 12 === 0 && <text key={i} x={left + i * w} y={height - 6} textAnchor="middle">{clock(h)}</text>; })}
+        {values.map((_, i) => { const h = Number(localHour.format(start + (from + i) * 3_600_000)); return h % 12 === 0 && <text key={i} x={left + i * w} y={height - 6} textAnchor={i > 45 ? "end" : "middle"}>{clock(h)}</text>; })}
       </svg>
     </div>
   );
@@ -50,7 +66,7 @@ export function PriceMap({ meta }: { meta: Meta }) {
   const [playing, setPlaying] = useState(false);
   const [zone, setZone] = useState("ES");
   useEffect(() => {
-    load<Replay>("replay").then((r) => { setData(r); setAt(Math.max(0, r.hours - 48)); }).catch(() => setFailed(true));
+    load<Replay>("replay").then((r) => { setData(r); setAt(widestHour(r)); }).catch(() => setFailed(true));
   }, []);
   useEffect(() => {
     if (!playing || !data) return;
@@ -71,7 +87,7 @@ export function PriceMap({ meta }: { meta: Meta }) {
     const [source, target] = edge.split(">") as [string, string];
     const v = mw[at];
     const [a, b] = [places.get(source), places.get(target)];
-    return v && Math.abs(v) >= 50 && a && b ? [{ edge, mw: Math.abs(v), from: v > 0 ? a : b, to: v > 0 ? b : a }] : [];
+    return v && Math.abs(v) >= 50 && a && b && PRICED.has(source) && PRICED.has(target) ? [{ edge, mw: Math.abs(v), from: v > 0 ? a : b, to: v > 0 ? b : a }] : [];
   }) : [];
   const [dear, cheap] = [zones[0], zones.at(-1)];
   const selected = meta.zones.find((z) => z.code === zone)!;
@@ -81,8 +97,8 @@ export function PriceMap({ meta }: { meta: Meta }) {
 
   return (
     <Page hero={<>
-      <h1>Watch the price <em>move across Europe</em></h1>
-      <p className="lead">Two weeks of day-ahead prices, hour by hour, with the power that really crossed each border. {dear && cheap && !playing && <>At the hour shown, power costs {eur(dear.price!)} in {dear.name} and {eur(cheap.price!)} in {cheap.name}.</>}</p>
+      <h1>The same hour, <em style={{ whiteSpace: "normal" }}>very different prices</em></h1>
+      <p className="lead">Power is traded between countries through cables. When a cable is full, the prices on its two sides separate. Press play to see two weeks, hour by hour. {dear && cheap && !playing && <>At this hour it costs {eur(dear.price!)} in {dear.name} and {eur(cheap.price!)} in {cheap.name}.</>}</p>
     </>}>
       <section>
         {failed ? <p>The map&apos;s data could not be loaded. Reload the page to try again.</p> : <>
@@ -96,16 +112,17 @@ export function PriceMap({ meta }: { meta: Meta }) {
           <div className="mapgrid">
             <div className="card mapcard">
               <svg viewBox={`0 0 ${map.width} ${map.height}`} role="img" aria-label="Map of day-ahead prices by zone. The table beside it has the same prices.">
+                <defs><marker id="to" viewBox="0 0 10 10" refX={5} refY={5} markerWidth={26} markerHeight={26} markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10Z" style={{ fill: "var(--petrol-900)", stroke: "none" }} /></marker></defs>
                 {map.shapes.map((s, i) => {
                   const price = s.role === "modelled" && data ? data.prices[s.code!]?.[at] : null;
                   return <path key={i} d={s.d} className={s.role === "modelled" ? `zone${s.code === zone ? " on" : ""}` : ""} fill={price == null ? "#d8dcd8" : colour(share(price))} onClick={s.role === "modelled" ? () => setZone(s.code!) : undefined} />;
                 })}
-                {flows.map((f) => <path key={f.edge} className="flow" d={`M${f.from.join(" ")}L${f.to.join(" ")}`} style={{ strokeWidth: 2 + Math.min(9, f.mw / 500) }} />)}
+                {flows.map((f) => <path key={f.edge} className="flow" markerMid="url(#to)" d={`M${f.from.join(" ")}L${(f.from[0] + f.to[0]) / 2} ${(f.from[1] + f.to[1]) / 2}L${f.to.join(" ")}`} style={{ strokeWidth: 2 + Math.min(9, f.mw / 500) }} />)}
                 {zones.filter((z) => LABELLED.has(z.code)).map((z) => { const p = places.get(z.code)!; return <text key={z.code} x={p[0]} y={p[1] - 10}>{num(z.price!)}</text>; })}
               </svg>
               <div style={{ padding: "12px 16px 16px" }}>
                 <div className="ramp" /><div className="row small num" style={{ justifyContent: "space-between" }}><span>{eur(scale.low)}</span><span>€/MWh</span><span>{eur(scale.high)}+</span></div>
-                <p className="small" style={{ marginTop: 6 }}>{measured ? "Lines move towards the importer; thicker means more power." : "No flows for this hour yet: they are measured as they happen."}</p>
+                <p className="small" style={{ marginTop: 6 }}>{measured ? "Arrows point to the importer; thicker lines carry more power. Lines to grey countries are left out." : "No flows for this hour yet: they are measured as they happen."}</p>
               </div>
             </div>
             <div style={{ display: "grid", gap: 20, minWidth: 0 }}>
