@@ -65,7 +65,7 @@ export function Record({ track }: { track: Track }) {
               : <table><thead><tr><th>Plan</th><th className="r">Profit</th><th className="r">Of possible</th></tr></thead><tbody>
                 {PLANS.map((name) => <tr key={name}><td>{NAMES[name]}</td><td className="num">{eur(sum(track.live.profit[name]!))}</td><td className="num">{pct(capture(track.live, name))}</td></tr>)}
               </tbody></table>}
-            {live > 0 && <p className="small muted" style={{ marginTop: 10 }}>{num(live)} days since {fullDay(track.live.days[0]!)}.</p>}
+            {live > 0 && <p className="small muted" style={{ marginTop: 10 }}>{num(live)} {live === 1 ? "day" : "days"} since {fullDay(track.live.days[0]!)}.</p>}
           </div>
         </div>
       </section>
