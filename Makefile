@@ -60,6 +60,11 @@ check: lint format-check lint-sql test ## Everything CI checks — run before ev
 raw-tables: ## Create the raw tables in the APP_ENV database (idempotent)
 	uv run $(ENV_FILE) python -m power_market_lens.ingest.warehouse
 
+.PHONY: battery-backtest
+battery-backtest: ## Plan every past day with each battery strategy, then build the battery models (TARGET=dev)
+	APP_ENV=$(TARGET) uv run $(ENV_FILE) python -m power_market_lens.battery.backtest
+	$(DBT) build $(DBT_DIRS) --target $(TARGET) --select stg_battery__schedules+
+
 .PHONY: record-fixtures
 record-fixtures: ## Re-record the real ENTSO-E responses the parser tests use (needs ENTSOE_API_KEY)
 	uv run $(ENV_FILE) python scripts/record_entsoe_fixtures.py

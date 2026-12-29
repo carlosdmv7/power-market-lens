@@ -64,6 +64,32 @@ jobs:
       - name: Pytest
         run: uv run pytest
 
+  # The site is built from a small sample of real data, so it needs no secret.
+  # Under the sub-folder GitHub Pages serves it from: a link or a data file
+  # without the prefix only breaks there.
+  web:
+    name: Site (types, tests, browser)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      BASE_PATH: /power-market-lens
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run sample
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+
   dbt-build:
     name: dbt build (ci schemas in power_dev)
     runs-on: ubuntu-latest

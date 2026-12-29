@@ -1,0 +1,40 @@
+version: 2
+
+sources:
+  - name: battery
+    description: >
+      Schedules of the virtual battery (ADR-013), written by
+      power_market_lens.battery.backtest. Raw although we produce them: a
+      schedule is a decision, and it must not change when the code does.
+    schema: raw
+    tables:
+      - name: schedules
+        identifier: battery_schedules
+        description: One row per strategy, run type and hour, per version planned.
+        columns:
+          - name: strategy
+            description: Which prices the optimiser was given.
+          - name: run_type
+            description: backtest or live.
+          - name: hour_start_utc
+            description: Start of the delivery hour, UTC.
+          - name: charge_mwh
+            description: Energy bought in the hour, before losses, MWh.
+          - name: discharge_mwh
+            description: Energy sold in the hour, MWh.
+          - name: soc_mwh
+            description: Energy stored at the end of the hour, MWh.
+          - name: price_forecast_eur_mwh
+            description: Price the strategy expected, EUR/MWh. Null when it expects none.
+          - name: wear_cost_eur_per_mwh
+            description: Wear cost the schedule was made with, EUR per MWh sold.
+          - name: _loaded_at
+            description: When the batch was appended, UTC. Same for every row of a batch.
+          - name: _source
+            description: Source of the batch, battery:backtest.
+          - name: _window_start
+            description: First hour planned in the run, UTC.
+          - name: _window_end
+            description: Last hour planned in the run, UTC.
+          - name: _run_id
+            description: Label of the run.

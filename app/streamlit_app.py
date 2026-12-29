@@ -44,6 +44,12 @@ page = st.navigation(
             icon=":material/home:",
             url_path="households",
         ),
+        st.Page(
+            VIEWS / "battery.py",
+            title="Battery",
+            icon=":material/battery_charging_full:",
+            url_path="battery",
+        ),
     ],
     position="top",
 )

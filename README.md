@@ -29,7 +29,28 @@ price forecast for Spain.
 
 ---
 
-### What that looks like
+### What should a battery do tomorrow?
+
+The site in [`web/`](web/) turns the platform into one decision. Each morning a model
+forecasts tomorrow's Spanish prices and plans when a 1 MW / 2 MWh battery should buy and
+sell. The plan is saved before the auction closes, then scored against the real prices.
+
+| Plan | Share of the possible profit, 2025–2026 |
+|---|---|
+| **LightGBM model** | **95.1%** |
+| Average of the last seven days | 94.0% |
+| Same hour last week | 89.9% |
+
+The model misses prices by far less than the average (15 against 25 EUR/MWh) and earns only
+a little more, because a battery needs the right hours, not the right price. The site also
+replans a year in twelve markets as you change the battery, in the browser, and replays two
+weeks of European prices and flows on a map ([ADR-015](docs/adr/0015-a-static-site-instead-of-streamlit.md)).
+
+```bash
+cd web && npm ci && npm run sample && npm run dev   # with a sample of real data, no token
+```
+
+### What the platform shows
 
 > On **Tuesday 22 September 2026**, Spain's day-ahead price was **€3.01/MWh at 13:00**, when
 > solar was 66% of generation. At **20:00** it was **€282.43/MWh**: solar had fallen below
@@ -232,6 +253,7 @@ Requires [uv](https://docs.astral.sh/uv/). `make help` lists every command.
 ```text
 src/power_market_lens/   config, zones, ENTSO-E ingest, Prefect flows
 transform/               dbt project: seeds, staging → intermediate → marts, tests
+web/                     The public site: Next.js, static; the battery solved in the browser
 app/                     Streamlit router, pages (views/), charts, map shapes (assets/)
 scripts/                 re-recording the ENTSO-E test fixtures; building the map shapes
 tests/                   pytest, mirroring src/ and app/, with recorded API fixtures

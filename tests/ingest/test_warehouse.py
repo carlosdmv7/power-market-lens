@@ -197,7 +197,7 @@ def test_point_keys_are_the_columns_staging_deduplicates_on():
     # as a different point, or store copies staging folds together.
     staging = Path(__file__).parents[2] / "transform" / "models" / "staging"
     for table, (keys, values) in POINT_KEYS.items():
-        source = next(s for s in ("entsoe", "open_meteo") if table.startswith(f"{s}_"))
+        source = next(s for s in ("entsoe", "open_meteo", "battery") if table.startswith(f"{s}_"))
         model_file = f"stg_{source}__{table.removeprefix(f'{source}_')}.sql"
         sql = (staging / source / model_file).read_text()
         partition = re.search(r"partition by\s+(.+?)\s+order by", sql, re.DOTALL)

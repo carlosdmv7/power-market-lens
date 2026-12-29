@@ -5,7 +5,7 @@ Raw is append-only (ADR-003): a load inserts rows stamped with the same
 updated or deleted. Staging keeps the latest version of each point.
 
 Every run re-pulls a trailing week to catch revisions, and almost none of it
-has changed. For the ENTSO-E and weather tables a load therefore appends only the points
+has changed. For the ENTSO-E, weather and battery tables a load therefore appends only the points
 that are new, or whose values differ from the latest version already stored
 (ADR-011): raw still records every revision, without one copy per pull.
 
@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from power_market_lens.config import Settings, load_settings
 from power_market_lens.ingest.models import (
+    BatteryScheduleRow,
     CrossBorderFlowRow,
     DayAheadPriceRow,
     GenerationRow,
@@ -139,6 +140,20 @@ RAW_TABLES: dict[str, tuple[type[BaseModel], str]] = {
         temperature_2m_c double not null,
         """,
     ),
+    # Written by battery/backtest.py, not by a source's loader (ADR-013).
+    "battery_schedules": (
+        BatteryScheduleRow,
+        """
+        strategy varchar not null,
+        run_type varchar not null,
+        hour_start_utc timestamptz not null,
+        charge_mwh double not null,
+        discharge_mwh double not null,
+        soc_mwh double not null,
+        price_forecast_eur_mwh double,
+        wear_cost_eur_per_mwh double not null,
+        """,
+    ),
 }
 
 METADATA_FIELDS = ("_loaded_at", "_source", "_window_start", "_window_end", "_run_id")
@@ -181,6 +196,16 @@ POINT_KEYS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "wind_speed_100m_kmh",
             "shortwave_radiation_wm2",
             "temperature_2m_c",
+        ),
+    ),
+    "battery_schedules": (
+        ("strategy", "run_type", "hour_start_utc"),
+        (
+            "charge_mwh",
+            "discharge_mwh",
+            "soc_mwh",
+            "price_forecast_eur_mwh",
+            "wear_cost_eur_per_mwh",
         ),
     ),
 }
