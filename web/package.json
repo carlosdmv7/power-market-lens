@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "sample": "mkdir -p public && cp -r fixtures/data public/",
+    "sample": "mkdir -p public/data && cp -r fixtures/sample/. public/data/",
     "map": "node scripts/build-map.mjs"
   },
   "dependencies": {
