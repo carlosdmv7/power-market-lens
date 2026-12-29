@@ -3,7 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { Rules } from "@/lib/battery";
 import { load, toDays, type Day, type Meta, type ZonePrices } from "@/lib/data";
 import { eur, fullDay, num } from "@/lib/format";
-import { simulate, type Year } from "@/lib/stats";
+import { fullYear, simulate, type Year } from "@/lib/stats";
 import { ticks, useWidth } from "./chart";
 import { Page } from "./Page";
 
@@ -43,7 +43,7 @@ export function Simulator({ meta }: { meta: Meta }) {
   useEffect(() => {
     // Spain first, so the page answers at once; the other zones fill the ranking.
     const get = async (code: string) => {
-      const days = toDays(await load<ZonePrices>(`prices/${code}`)).slice(-365);
+      const days = fullYear(toDays(await load<ZonePrices>(`prices/${code}`)));
       setZones((z) => ({ ...z, [code]: days }));
     };
     get("ES").then(() => Promise.all(meta.zones.filter((z) => z.code !== "ES").map((z) => get(z.code)))).catch(() => setFailed(true));
@@ -71,8 +71,8 @@ export function Simulator({ meta }: { meta: Meta }) {
 
   return (
     <Page hero={<>
-      <h1>What would <em>your battery</em> earn?</h1>
-      <p className="lead">Every change replans the last 365 days, in your browser, in all twelve zones. These are the most each battery could earn, knowing the prices; a real plan gets about 95% of it in Spain.</p>
+      <h1>What would <em style={{ whiteSpace: "normal" }}>your battery</em> earn?</h1>
+      <p className="lead">Move a slider and the last twelve full months are planned again, day by day, in twelve European markets. The result is the maximum, as if every price were known. In Spain, plans made without knowing the prices reached about 95% of it in the backtest.</p>
     </>}>
       <section className="sim">
         <div className="card controls">
@@ -88,7 +88,7 @@ export function Simulator({ meta }: { meta: Meta }) {
         <div style={{ display: "grid", gap: 20, minWidth: 0 }}>
           <div className="card" aria-live="polite">
             {failed ? <p>The prices could not be loaded. Reload the page to try again.</p> : !scaled ? <p>Loading prices…</p> : <>
-              <p className="muted">{num(power, power % 1 ? 1 : 0)} MW / {num(energy, energy % 1 ? 1 : 0)} MWh in {name(zone)}, last {num(scaled.days)} days</p>
+              <p className="muted">{num(power, power % 1 ? 1 : 0)} MW / {num(energy, energy % 1 ? 1 : 0)} MWh in {name(zone)}, {fullDay(scaled.first)} to {fullDay(scaled.last)}, at most</p>
               <p className="big" data-testid="total">{eur(scaled.total)}</p>
               <p style={{ margin: "10px 0 18px" }}>{eur(scaled.total / energy / 1000, 1)} a year for each kWh of battery. Best day: {fullDay(scaled.best.day)}, {eur(scaled.best.eur * power)}.</p>
               <Months year={scaled} />

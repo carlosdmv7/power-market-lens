@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { Plan } from "@/lib/data";
-import { clock, eur } from "@/lib/format";
+import { clock, eur, runs } from "@/lib/format";
 import { ticks, useWidth } from "./chart";
 
 /** Expected and real price per hour, with the hours the plan buys and sells. */
@@ -24,24 +24,24 @@ export function DayChart({ plan }: { plan: Plan }) {
     setAt(i >= 0 && i < n ? i : null);
   };
   const action = (i: number) =>
-    plan.charge[i]! > 1e-6 ? `buys ${plan.charge[i]!.toFixed(2)} MWh` : plan.discharge[i]! > 1e-6 ? `sells ${plan.discharge[i]!.toFixed(2)} MWh` : "waits";
+    plan.charge[i]! > 1e-6 ? `charges ${plan.charge[i]!.toFixed(2)} MWh` : plan.discharge[i]! > 1e-6 ? `sells ${plan.discharge[i]!.toFixed(2)} MWh` : "waits";
 
   return (
     <div>
       <ul className="legend">
         <li><i style={{ borderColor: "var(--rust-500)" }} />Expected price</li>
-        <li><i className="box" style={{ background: "var(--rust-050)" }} />Where 8 in 10 prices fell</li>
+        <li><i className="box" style={{ background: "var(--rust-050)" }} />Range that held 8 in 10 recent prices</li>
         {known && <li><i style={{ borderColor: "var(--petrol-900)" }} />Real price</li>}
-        <li><i className="box" style={{ background: "var(--teal-200)" }} />Buys</li>
-        <li><i className="box" style={{ background: "var(--sand-100)" }} />Sells</li>
       </ul>
       <div className="chart" ref={ref}>
         <svg viewBox={`0 0 ${width} ${height}`} role="img" onPointerMove={move} onPointerDown={move} onPointerLeave={() => setAt(null)}
           aria-label={`Hourly prices for ${plan.day}, from ${eur(Math.min(...plan.forecast))} to ${eur(Math.max(...plan.forecast))} per MWh expected`}>
-          {plan.hour.map((_, i) => {
-            const fill = plan.charge[i]! > 1e-6 ? "var(--teal-200)" : plan.discharge[i]! > 1e-6 ? "var(--sand-100)" : null;
-            return fill && <rect key={i} x={x(i) + 1} width={w - 2} y={top} height={height - top - bottom} fill={fill} opacity={0.6} rx={4} />;
-          })}
+          {[...runs(plan.charge).map((r) => ({ ...r, name: "Charges", fill: "var(--teal-200)" })), ...runs(plan.discharge).map((r) => ({ ...r, name: "Sells", fill: "var(--sand-100)" }))].map((r) => (
+            <g key={r.name + r.from}>
+              <rect x={x(r.from)} width={(r.to - r.from) * w} y={top} height={height - top - bottom} fill={r.fill} opacity={0.6} rx={4} />
+              <text className="label" x={(x(r.from) + x(r.to)) / 2} y={top - 8} textAnchor="middle">{r.name}</text>
+            </g>
+          ))}
           {axis.map((v) => (<g key={v}><line className="grid" x1={left} x2={width - right} y1={y(v)} y2={y(v)} /><text x={left - 8} y={y(v) + 4} textAnchor="end">{v}</text></g>))}
           <text x={0} y={12}>€/MWh</text>
           <path d={band} fill="var(--rust-500)" opacity={0.13} />

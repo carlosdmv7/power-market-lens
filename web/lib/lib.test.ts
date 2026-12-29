@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
-import { toDays } from "./data";
+import { addDays, toDays } from "./data";
 import { eur, spans } from "./format";
-import { capture } from "./stats";
+import type { Plan } from "./data";
+import plans from "../fixtures/sample/plans.json";
+import { capture, fullYear, priceSum } from "./stats";
 
 test("days keep their real length and incomplete ones are dropped", () => {
   const cents = [...Array(23).fill(100), ...Array(24).fill(null), ...Array(24).fill(250)];
@@ -23,4 +25,25 @@ test("hours read as spans, and midnight ends a day", () => {
 
 test("money never reads as minus zero", () => {
   expect([eur(-0.2), eur(-1234.5, 2)]).toEqual(["€0", "−€1,234.50"]);
+});
+
+test("a year is twelve complete months", () => {
+  const until = (last: string) => Array.from({ length: 420 }, (_, i) => ({ day: addDays(last, i - 419), prices: [] }));
+  const ends = (last: string) => { const y = fullYear(until(last)); return [y[0]!.day, y.at(-1)!.day]; };
+  expect(ends("2026-12-29")).toEqual(["2025-12-01", "2026-11-30"]);
+  expect(ends("2026-12-31")).toEqual(["2026-01-01", "2026-12-31"]);
+  expect(ends("2028-02-28")).toEqual(["2027-02-01", "2028-01-31"]);
+  expect(fullYear([])).toEqual([]);
+});
+
+test("the explained prices add up to the forecast", () => {
+  const explained = (plans.plans as unknown as Plan[]).filter((p) => p.why);
+  expect(explained.length).toBeGreaterThan(5);
+  for (const plan of explained) {
+    const sell = priceSum(plan, plan.discharge);
+    if (!sell) continue;
+    const total = sell.usual + Object.values(sell.drivers).reduce((a, b) => a + b, 0);
+    expect(total).toBeCloseTo(sell.expected, 6);
+  }
+  expect(priceSum(explained[0]!, explained[0]!.charge.map(() => 0))).toBeNull();
 });

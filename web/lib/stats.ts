@@ -1,5 +1,6 @@
 import { optimise, profit, type Rules } from "./battery";
-import type { Day, Series, Strategy } from "./data";
+import { addDays } from "./data";
+import type { Day, Driver, Plan, Series, Strategy } from "./data";
 
 export const NAMES: Record<Strategy, string> = {
   perfect_foresight: "Perfect foresight",
@@ -14,6 +15,15 @@ export const COLOURS: Record<Strategy, string> = {
   week_average: "var(--teal-500)",
   naive: "var(--amber-500)",
   fixed_hours: "var(--petrol-900)",
+};
+
+/** What each plan does, for a reader who has not seen the method. */
+export const MEANING: Record<Strategy, string> = {
+  perfect_foresight: "impossible: it knows every price",
+  model: "forecasts prices from weather and recent prices",
+  week_average: "expects the average of the last seven days",
+  naive: "expects last week's prices again",
+  fixed_hours: "never looks at a price",
 };
 
 export const sum = (values: readonly (number | null | undefined)[]): number =>
@@ -31,7 +41,31 @@ export const cumulative = (values: readonly (number | null)[]) => {
   return values.map((v) => (total += v ?? 0));
 };
 
-export type Year = { total: number; months: { month: string; eur: number }[]; days: number; best: Day & { eur: number } };
+/**
+ * The mean price in the hours a schedule uses, taken apart: the usual price,
+ * what each driver adds and the expected price. "Usual" is what is left after
+ * the drivers: the seven-day average and a constant of about one euro.
+ */
+export function priceSum(plan: Plan, amounts: number[]) {
+  const on = amounts.flatMap((v, i) => (v > 1e-6 ? [i] : []));
+  if (!plan.why || !on.length) return null;
+  const mean = (values: number[]) => on.reduce((total, i) => total + values[i]!, 0) / on.length;
+  const drivers = Object.fromEntries(Object.entries(plan.why).map(([d, v]) => [d, mean(v)])) as Record<Driver, number>;
+  const expected = mean(plan.forecast);
+  return { usual: expected - sum(Object.values(drivers)), drivers, expected };
+}
+
+/** The last twelve complete months, so no bar of the chart is half a month. */
+export function fullYear(days: Day[]): Day[] {
+  const last = days.at(-1)?.day;
+  if (!last) return [];
+  const monthOver = addDays(last, 1).endsWith("-01");
+  const end = monthOver ? addDays(last, 1) : `${last.slice(0, 7)}-01`;
+  const start = `${Number(end.slice(0, 4)) - 1}${end.slice(4)}`;
+  return days.filter((d) => d.day >= start && d.day < end);
+}
+
+export type Year = { total: number; months: { month: string; eur: number }[]; first: string; last: string; best: Day & { eur: number } };
 
 /** What a battery with perfect foresight earns on these days. */
 export function simulate(days: Day[], rules: Rules): Year {
@@ -45,5 +79,5 @@ export function simulate(days: Day[], rules: Rules): Year {
     months.set(month, (months.get(month) ?? 0) + eur);
     if (eur > best.eur) best = { ...day, eur };
   }
-  return { total, days: days.length, best, months: [...months].map(([month, eur]) => ({ month, eur })) };
+  return { total, first: days[0]?.day ?? "", last: days.at(-1)?.day ?? "", best, months: [...months].map(([month, eur]) => ({ month, eur })) };
 }

@@ -5,7 +5,7 @@ import { eur, fullDay } from "@/lib/format";
 import { COLOURS, cumulative, NAMES } from "@/lib/stats";
 import { ticks, useWidth } from "./chart";
 
-/** Profit left on the table: how far each plan falls behind perfect foresight. */
+/** Each plan's money added up: what it missed of the maximum, or what it earned. */
 export function Lines({ series, shown, gap }: { series: Series; shown: Strategy[]; gap: boolean }) {
   const [ref, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
@@ -13,7 +13,7 @@ export function Lines({ series, shown, gap }: { series: Series; shown: Strategy[
   const best = cumulative(series.profit.perfect_foresight!);
   const lines = shown.map((name) => {
     const own = cumulative(series.profit[name]!);
-    return { name, values: gap ? own.map((v, i) => v - best[i]!) : own };
+    return { name, values: gap ? own.map((v, i) => best[i]! - v) : own };
   });
   const all = lines.flatMap((l) => l.values);
   const axis = ticks(Math.min(0, ...all), Math.max(0, ...all));

@@ -53,6 +53,14 @@ test("a bigger battery earns more, in proportion, and the ranking has every zone
   expect(Math.abs((await total()) - 2 * one)).toBeLessThanOrEqual(1);
 });
 
+test("the simulator shows twelve full months, none of them twice", async ({ page }) => {
+  await page.goto("simulator/");
+  await expect(page.getByTestId("total")).toBeVisible();
+  const months = await page.locator(".chart rect title").allTextContents();
+  expect(new Set(months.map((m) => m.slice(5, 7))).size).toBe(12);
+  expect(months).toHaveLength(12);
+});
+
 test("choosing a market in the ranking shows it", async ({ page }) => {
   await page.goto("simulator/");
   await page.locator(".rank button", { hasText: "Netherlands" }).click();

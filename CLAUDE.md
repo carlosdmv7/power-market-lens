@@ -1,7 +1,7 @@
 # Power Market Lens
 
 ## Goal
-Portfolio analytics platform explaining day-ahead electricity prices across European bidding zones (ES, PT, FR, DE-LU, NL, IT zones): generation mix, price drivers, household price composition, and a leakage-safe day-ahead price forecast for Spain. Foundations matter more than features.
+Portfolio project that answers one question: when should a battery buy and sell electricity in Spain tomorrow, and what would it earn? Each day it forecasts the day-ahead prices, plans a simulated battery before the auction closes and scores the plan against the real prices. The data for twelve European bidding zones (ES, PT, FR, DE-LU, NL, IT zones) supports and explains that answer. Foundations matter more than features, and a page or chart that does not help answer the question does not ship.
 
 ## Questions the project answers
 1. Generation mix per bidding zone (by technology), renewable share and carbon intensity (production-based).

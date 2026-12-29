@@ -1,7 +1,7 @@
 [project]
 name = "power-market-lens"
 version = "0.1.0"
-description = "Analytics platform explaining European day-ahead electricity prices: generation mix, price drivers, household price composition and a forecast for Spain."
+description = "Plans when a battery should buy and sell electricity in Spain tomorrow, before the prices are known, and scores every plan against the real ones."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
