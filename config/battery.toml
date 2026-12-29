@@ -11,9 +11,9 @@ max_cycles_per_day = 1.0
 wear_cost_eur_per_mwh = 10.0  # per MWh discharged
 
 [backtest]
-# First delivery day planned. The first with the weather forecasts (below), so
-# that the baselines and the forecast can be compared over the same days.
-first_day = 2024-03-08
+# First delivery day planned. The weather forecasts start on 2024-03-08 (below):
+# the days between are what the model learns from before its first forecast.
+first_day = 2025-01-01
 
 # The strategy that forecasts nothing: the same local hours every day. Chosen
 # from the usual shape of a Spanish day (solar at midday, demand in the evening)

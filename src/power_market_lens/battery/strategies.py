@@ -8,6 +8,9 @@ profit can only come from the prices.
   the most this battery could have earned, and the capture ratio's denominator.
 - naive: the price of the same local hour a week earlier. A week keeps weekdays
   with weekdays, and those prices were published eight days before delivery.
+- week_average: the mean of the same local hour over the last seven days. The
+  baseline that matters: with no model at all it earns most of what is possible.
+- model: the LightGBM forecast (battery/forecast.py).
 - fixed_hours: the same hours every day, from the configuration. It shows what
   the usual shape of the day earns with no forecast at all.
 """
@@ -19,7 +22,7 @@ import pandas as pd
 
 from power_market_lens.battery.config import FixedHours
 
-Strategy = Literal["perfect_foresight", "naive", "fixed_hours"]
+Strategy = Literal["perfect_foresight", "naive", "week_average", "model", "fixed_hours"]
 STRATEGIES: tuple[Strategy, ...] = get_args(Strategy)
 
 NAIVE_LAG = timedelta(days=7)
@@ -44,6 +47,11 @@ def naive_prices(local_hours: list[int], week_before: DayPrices) -> list[float]:
         values = week_before.get(hour) or week_before[hour - 1]
         prices.append(sum(values) / len(values))
     return prices
+
+
+def on_local_hours(local_hours: list[int], by_hour: pd.Series) -> list[float]:
+    """Spread a forecast per local hour 0-23 over the hours a day really has."""
+    return [float(by_hour[hour]) for hour in local_hours]
 
 
 def fixed_hours_prices(local_hours: list[int], hours: FixedHours) -> list[float]:

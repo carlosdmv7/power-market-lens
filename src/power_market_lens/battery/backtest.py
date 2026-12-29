@@ -13,22 +13,25 @@ Run it after `dbt build` and build the battery models afterwards:
 """
 
 import argparse
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 import logging
+from typing import Literal
 
 import duckdb
 import pandas as pd
 
 from power_market_lens.battery.config import BatteryConfig, load_battery_config
+from power_market_lens.battery.forecast import build_features, rolling_forecast
 from power_market_lens.battery.optimiser import optimise_schedule
 from power_market_lens.battery.strategies import (
     NAIVE_LAG,
-    STRATEGIES,
     Strategy,
     by_day,
     day_prices,
     fixed_hours_prices,
     naive_prices,
+    on_local_hours,
 )
 from power_market_lens.config import load_settings
 from power_market_lens.ingest.models import BatteryScheduleRow
@@ -37,51 +40,92 @@ from power_market_lens.ingest.warehouse import append_rows, connect, ensure_raw_
 log = logging.getLogger(__name__)
 
 ZONE = "ES"
+RunType = Literal["backtest", "live"]
 TABLE = "battery_schedules"
 
 PRICES_SQL = """
-select hour_start_utc, delivery_date_local, delivery_hour_local, hours_in_delivery_day,
-       price_eur_mwh
+select zone_code, hour_start_utc, delivery_date_local, delivery_hour_local,
+       hours_in_delivery_day, price_eur_mwh
 from marts.fct_day_ahead_price_hourly
-where zone_code = ? and delivery_date_local between ? and ?
+where zone_code in ('ES', 'FR', 'DE-LU') and delivery_date_local <= ?
 """
+
+# The latest version of each forecast hour, as staging does for the other raw
+# tables. No mart exists because nothing but the model reads the weather.
+WEATHER_SQL = """
+select point_id, valid_hour_utc, wind_speed_100m_kmh, shortwave_radiation_wm2, temperature_2m_c
+from raw.open_meteo_weather_forecasts
+where weather_model = ? and lead_time_hours = ?
+qualify row_number() over (
+    partition by point_id, valid_hour_utc order by _loaded_at desc
+) = 1
+"""
+
+NEIGHBOURS = ("FR", "DE-LU")
+
+
+def read_inputs(
+    con: duckdb.DuckDBPyConnection, config: BatteryConfig, last: date
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Spanish prices, and the model's features up to and including `last`."""
+    prices = con.execute(PRICES_SQL, [last]).df()
+    weather = con.execute(WEATHER_SQL, [config.weather.model, config.weather.lead_time_hours]).df()
+    # DuckDB returns timestamptz in the session's zone; the rows are UTC.
+    prices["hour_start_utc"] = prices["hour_start_utc"].dt.tz_convert("UTC")
+    zones = {code: prices[prices["zone_code"] == code] for code in (ZONE, *NEIGHBOURS)}
+    spain = zones.pop(ZONE)
+    return spain, build_features(spain, weather, zones, until=last)
 
 
 def schedule_rows(
-    prices: pd.DataFrame, config: BatteryConfig, start: date
+    prices: pd.DataFrame,
+    config: BatteryConfig,
+    start: date,
+    forecasts: pd.DataFrame,
 ) -> list[BatteryScheduleRow]:
     """Every strategy's schedule for each complete day from `start`.
 
     A day is planned for all the strategies or for none, so that their totals
-    always cover the same days.
+    always cover the same days. `forecasts` holds `week_average` and `model` per
+    local day and hour.
     """
     days = by_day(prices)
+    forecast_days = forecasts.index.get_level_values("day").unique()
     rows: list[BatteryScheduleRow] = []
     skipped = []
     for day, hours in days.items():
         if day < start:
             continue
         week_before = days.get(day - NAIVE_LAG)
-        if week_before is None:
+        known = forecasts.loc[pd.Timestamp(day)] if pd.Timestamp(day) in forecast_days else None
+        if week_before is None or known is None or known.isna().any(axis=None):
             skipped.append(day)
             continue
         local_hours = hours["delivery_hour_local"].tolist()
         believed: dict[Strategy, list[float]] = {
             "perfect_foresight": hours["price_eur_mwh"].tolist(),
             "naive": naive_prices(local_hours, day_prices(week_before)),
+            "week_average": on_local_hours(local_hours, known["week_average"]),
+            "model": on_local_hours(local_hours, known["model"]),
             "fixed_hours": fixed_hours_prices(local_hours, config.fixed_hours),
         }
-        for strategy in STRATEGIES:
-            rows.extend(_day_rows(strategy, hours["hour_start_utc"], believed[strategy], config))
+        for strategy, expected in believed.items():
+            rows.extend(day_rows(strategy, "backtest", hours["hour_start_utc"], expected, config))
     if skipped:
         log.warning(
-            "No prices a week earlier for %d day(s), not planned: %s", len(skipped), skipped
+            "Not enough known prices or weather for %d day(s), not planned: %s",
+            len(skipped),
+            skipped,
         )
     return rows
 
 
-def _day_rows(
-    strategy: Strategy, hour_starts: pd.Series, prices: list[float], config: BatteryConfig
+def day_rows(
+    strategy: Strategy,
+    run_type: RunType,
+    hour_starts: Iterable[datetime],
+    prices: list[float],
+    config: BatteryConfig,
 ) -> list[BatteryScheduleRow]:
     schedule = optimise_schedule(prices, config.battery)
     # The invented prices of fixed_hours are not a forecast: storing them would
@@ -90,7 +134,7 @@ def _day_rows(
     return [
         BatteryScheduleRow(
             strategy=strategy,
-            run_type="backtest",
+            run_type=run_type,
             hour_start_utc=hour,
             charge_mwh=charge,
             discharge_mwh=discharge,
@@ -119,10 +163,18 @@ def run(
 ) -> int:
     """Plan the days, append the schedules, return the rows appended."""
     first = max(start or config.backtest.first_day, config.backtest.first_day)
-    prices = con.execute(PRICES_SQL, [ZONE, first - NAIVE_LAG, end or date.max]).df()
-    # DuckDB returns timestamptz in the session's zone; the rows are UTC.
-    prices["hour_start_utc"] = prices["hour_start_utc"].dt.tz_convert("UTC")
-    rows = schedule_rows(prices, config, first)
+    newest = con.execute(
+        "select max(delivery_date_local) from marts.fct_day_ahead_price_hourly where zone_code = ?",
+        [ZONE],
+    ).fetchone()[0]
+    last = min(end or newest, newest) if newest else None
+    if last is None or last < first:
+        log.warning("No complete day to plan from %s", first)
+        return 0
+    prices, features = read_inputs(con, config, last)
+    forecasts = features[["base"]].rename(columns={"base": "week_average"})
+    forecasts["model"] = rolling_forecast(features, first, last)
+    rows = schedule_rows(prices, config, first, forecasts)
     if not rows:
         log.warning("No complete day to plan from %s", first)
         return 0

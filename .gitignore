@@ -37,3 +37,13 @@ transform/target/
 transform/dbt_packages/
 # dbt's anonymous usage id, written once per machine
 transform/.user.yml
+
+# The public site (web/)
+web/node_modules/
+web/.next/
+web/out/
+web/.e2e/
+web/test-results/
+web/public/data/
+web/tsconfig.tsbuildinfo
+web/next-env.d.ts

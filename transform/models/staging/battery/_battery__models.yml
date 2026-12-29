@@ -18,13 +18,14 @@ models:
       - name: strategy
         description: >-
           Which prices the optimiser was given: perfect_foresight (the published
-          ones), naive (same local hour a week earlier) or fixed_hours (the same
+          ones), naive (same local hour a week earlier),
+          week_average (mean of the last seven days), model (LightGBM) or fixed_hours (the same
           hours every day).
         data_tests:
           - not_null
           - accepted_values:
               arguments:
-                values: [perfect_foresight, naive, fixed_hours]
+                values: [perfect_foresight, naive, week_average, model, fixed_hours]
       - name: run_type
         description: backtest (planned afterwards) or live (planned before the auction closed).
         data_tests:

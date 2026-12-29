@@ -17,7 +17,7 @@ models:
     columns:
       - name: strategy
         data_type: varchar
-        description: perfect_foresight, naive or fixed_hours (see stg_battery__schedules).
+        description: perfect_foresight, naive, week_average, model or fixed_hours (see stg_battery__schedules).
         data_tests:
           - not_null
       - name: run_type
@@ -104,7 +104,7 @@ models:
     columns:
       - name: strategy
         data_type: varchar
-        description: perfect_foresight, naive or fixed_hours (see stg_battery__schedules).
+        description: perfect_foresight, naive, week_average, model or fixed_hours (see stg_battery__schedules).
         data_tests:
           - not_null
       - name: run_type

@@ -56,5 +56,7 @@ select
     perfect_foresight.net_profit_eur as perfect_foresight_net_profit_eur,
     daily.mae_eur_mwh
 from daily
-left join perfect_foresight
+-- Inner join: a live day is priced by the pipeline some hours before the
+-- backtest adds its yardstick. Until then it is not scored.
+inner join perfect_foresight
     on daily.delivery_date_local = perfect_foresight.delivery_date_local

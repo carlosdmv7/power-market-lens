@@ -30,6 +30,8 @@ dependencies = [
     "altair==6.3.0",               # brand-themed charts through app/theme.py
     # ── Battery ──────────────────────────────────────────────────────────────
     "scipy==1.18.1",               # milp: the daily schedule (ADR-013)
+    "lightgbm>=4.7.0",
+    "shap>=0.54.1",
 ]
 
 [dependency-groups]

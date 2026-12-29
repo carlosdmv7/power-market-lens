@@ -135,7 +135,7 @@ class BatteryScheduleRow(_Row):
     is a decision, and what was decided must not change when the code does.
     """
 
-    strategy: Literal["perfect_foresight", "naive", "fixed_hours"]
+    strategy: Literal["perfect_foresight", "naive", "week_average", "model", "fixed_hours"]
     # Never added together: a backtest knows which ideas survived it.
     run_type: Literal["backtest", "live"]
     hour_start_utc: AwareDatetime
