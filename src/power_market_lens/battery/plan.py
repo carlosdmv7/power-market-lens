@@ -28,6 +28,8 @@ from power_market_lens.battery.strategies import (
     on_local_hours,
 )
 from power_market_lens.config import load_settings
+from power_market_lens.flows.windows import daily_windows
+from power_market_lens.ingest.open_meteo import fetch_forecasts, load_weather_forecasts
 from power_market_lens.ingest.warehouse import append_rows, connect, ensure_raw_tables
 
 log = logging.getLogger(__name__)
@@ -47,6 +49,16 @@ def local_hours(day: date) -> list[datetime]:
     return [start + timedelta(hours=h) for h in range(int((end - start).total_seconds() // 3600))]
 
 
+def recorded(con: duckdb.DuckDBPyConnection, day: date) -> bool:
+    ensure_raw_tables(con)
+    return bool(
+        con.execute(
+            f"select count(*) from raw.{TABLE} where run_type = 'live' and hour_start_utc = ?",
+            [local_hours(day)[0]],
+        ).fetchone()[0]
+    )
+
+
 def run(
     con: duckdb.DuckDBPyConnection,
     config: BatteryConfig,
@@ -59,11 +71,7 @@ def run(
     tomorrow = local_now.date() + timedelta(days=1)
     ensure_raw_tables(con)
     hours = local_hours(tomorrow)
-    planned = con.execute(
-        f"select count(*) from raw.{TABLE} where run_type = 'live' and hour_start_utc = ?",
-        [hours[0]],
-    ).fetchone()[0]
-    if planned:
+    if recorded(con, tomorrow):
         log.info("The plan for %s is already recorded", tomorrow)
         return 0
     if local_now.time() >= GATE_CLOSURE:
@@ -108,11 +116,23 @@ def main() -> None:
     settings = load_settings()
     logging.basicConfig(level=settings.log_level)
     now = datetime.now(UTC)
+    config = load_battery_config()
+    run_id = f"plan-{now:%Y%m%dT%H%M%SZ}"
     with connect(settings) as con:
         try:
-            log.info(
-                "%d rows", run(con, load_battery_config(), now, run_id=f"plan-{now:%Y%m%dT%H%M%SZ}")
-            )
+            if not recorded(con, now.astimezone(SPAIN).date() + timedelta(days=1)):
+                # Tomorrow's weather, as forecast 48 hours ahead. The pipeline
+                # loads it too, but only in the afternoon.
+                window = daily_windows(now, trailing_days=3).day_ahead
+                load_weather_forecasts(
+                    con,
+                    config.weather,
+                    window.start,
+                    window.end,
+                    fetch=fetch_forecasts,
+                    run_id=run_id,
+                )
+            log.info("%d rows", run(con, config, now, run_id=run_id))
         except TooLate as reason:
             # Not a failure to retry: today's record simply has a gap.
             log.warning("No plan recorded: %s", reason)

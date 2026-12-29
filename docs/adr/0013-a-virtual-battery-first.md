@@ -39,6 +39,9 @@ It corrects one rule. `CLAUDE.md` allowed the ENTSO-E day-ahead wind and solar
 forecasts as features. They may be published after the auction has closed, so a
 backtest using them could rely on data the live decision would not have.
 
+Later (ADR-015): the seven-day mean joined them as a stronger baseline, and the
+backtest starts on 2025-01-01, the first day the model has enough history for.
+
 ## Alternatives considered
 
 - **The forecast alone, reported by MAE.** Simpler, but it leaves the question

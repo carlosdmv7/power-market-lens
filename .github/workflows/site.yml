@@ -1,0 +1,113 @@
+name: Site
+
+# Plans tomorrow for the battery, scores the days whose prices are out and
+# publishes the site (ADR-015). It runs:
+#   - in the morning, before the auction closes at 12:00 in Madrid (11:00 UTC in
+#     winter, 10:00 in summer). GitHub drops scheduled runs, so there are four
+#     tries; once a plan is saved the others leave it alone;
+#   - after every pipeline run, when new prices may have arrived;
+#   - when the site itself changes on main.
+# It writes to power_prod only through the battery's own append-only table and
+# the two marts built from it. pipeline.yml does not change.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+    - cron: "43 6 * * *"
+    - cron: "17 8 * * *"
+    - cron: "23 9 * * *"
+  workflow_run:
+    workflows: [Pipeline]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ["web/**", "src/power_market_lens/site_data.py", "src/power_market_lens/battery/**", "config/battery.toml", ".github/workflows/site.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Plan, score and build
+    # A failed pipeline may have left marts that did not pass their tests.
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: prod
+      MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0  # publishes no floating major tag
+        with:
+          version-file: pyproject.toml
+          enable-cache: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --frozen
+
+      # Records nothing after 12:00 in Madrid. If it fails, the site is still
+      # refreshed and the run ends red (last step).
+      - name: Plan tomorrow
+        id: plan
+        continue-on-error: true
+        run: uv run python -m power_market_lens.battery.plan
+
+      # Every day the first time, the last ten afterwards.
+      - name: Score past days
+        run: uv run python -m power_market_lens.battery.backtest --recent 10
+
+      - run: uv run dbt deps --project-dir transform --profiles-dir transform
+      - name: Build and test the battery marts
+        run: uv run dbt build --project-dir transform --profiles-dir transform --target prod --select stg_battery__schedules+
+
+      # Stops here if the data is thin or old: the published site stays up.
+      - name: Export the site's data
+        run: uv run python -m power_market_lens.site_data web/public/data
+
+      - name: Build the site
+        working-directory: web
+        env:
+          BASE_PATH: /power-market-lens
+        run: npm ci && npm test && npm run build
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/out
+    outputs:
+      planned: ${{ steps.plan.outcome }}
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      # Ask for the pages and their data as a visitor would. The Streamlit app
+      # was down in December 2026 while every other check was green.
+      - name: Check the live site
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for path in "" record/ simulator/ map/ how/ data/meta.json data/prices/ES.json data/replay.json; do
+            curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null -w "%{http_code} $path\n" "${SITE}${path}"
+          done
+      - name: Fail if tomorrow could not be planned
+        if: needs.build.outputs.planned == 'failure'
+        run: |
+          echo "::error::The site was published, but the plan for tomorrow failed. See 'Plan tomorrow'."
+          exit 1

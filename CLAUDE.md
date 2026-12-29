@@ -33,7 +33,7 @@ Intraday or real-time markets, modelling national subsidies, any AI assistant (s
 | Orchestration | Prefect Cloud free tier for flow logic and observability, executed by a scheduled GitHub Actions workflow |
 | ML | LightGBM + SHAP; prediction intervals via quantile regression or conformal prediction |
 | Battery schedule | SciPy (`milp`), one optimiser for every strategy (ADR-013) |
-| App | Streamlit Community Cloud (public app) |
+| App | Static Next.js site on GitHub Pages (`web/`, ADR-015). The Streamlit app in `app/` goes once the site has run for two weeks |
 | CI | GitHub Actions: ruff, sqlfluff, pytest, dbt build (slim CI with deferral to the prod manifest) |
 | Docs | README, ADRs, dbt docs on GitHub Pages, case study with screenshots and a GIF |
 
@@ -58,7 +58,7 @@ Intraday or real-time markets, modelling national subsidies, any AI assistant (s
 ## Forecasting rules
 - Only features available before the day-ahead gate closure (12:00 CET on D-1): calendar, prices up to D-1, and weather forecasts issued 48 hours ahead (Open-Meteo Previous Runs API, ADR-014). Never use realized load, generation or weather of D or D-1.
 - Never use ENTSO-E's day-ahead wind and solar forecasts: they may be published after the auction closes. Its day-ahead load forecast stays out until its publication times for Spain are checked.
-- The forecast is judged by the virtual battery it drives (ADR-013). Headline: capture ratio, as a ratio of sums, never a mean of daily ratios. MAE is secondary. Evaluate with rolling-origin backtests against a naive baseline (same hour last week).
+- The forecast is judged by the virtual battery it drives (ADR-013). Headline: capture ratio, as a ratio of sums, never a mean of daily ratios. MAE is secondary. Evaluate with rolling-origin backtests against the seven-day mean, the strongest simple baseline, and show the same hour last week too.
 - Backtest and live results are never mixed in one total or one chart line.
 - SHAP explains the model, not causality; word it that way in the app.
 
@@ -68,6 +68,7 @@ Intraday or real-time markets, modelling national subsidies, any AI assistant (s
 - ADR-003: Time, DST and resolution conventions (as above).
 - ADR-013: The Spanish forecast ships first as a virtual battery; intervals and SHAP come later.
 - ADR-014: Weather features are forecasts issued 48 hours ahead, from the Previous Runs API.
+- ADR-015: A static site built around one decision, instead of Streamlit.
 - ADR-008: A monitor of unusual system conditions, built alongside Phase 3; a blackout probability was rejected as infeasible with these data.
 
 ## Commands

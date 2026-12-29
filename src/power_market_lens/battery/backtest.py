@@ -14,7 +14,7 @@ Run it after `dbt build` and build the battery models afterwards:
 
 import argparse
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import logging
 from typing import Literal
 
@@ -191,18 +191,36 @@ def run(
     )
 
 
+def recent_start(con: duckdb.DuckDBPyConnection, days: int | None, today: date) -> date | None:
+    """Where a daily run starts: None, meaning everything, the first time."""
+    if days is None:
+        return None
+    ensure_raw_tables(con)
+    done = con.execute(
+        f"select count(*) from raw.{TABLE} where strategy = 'model' and run_type = 'backtest'"
+    ).fetchone()[0]
+    return today - timedelta(days=days) if done else None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--start", type=date.fromisoformat, default=None)
     parser.add_argument("--end", type=date.fromisoformat, default=None)
+    parser.add_argument(
+        "--recent",
+        type=int,
+        metavar="DAYS",
+        help="only the newest days, or every day when the model has never been backtested",
+    )
     args = parser.parse_args()
     settings = load_settings()
     logging.basicConfig(level=settings.log_level)
     with connect(settings) as con:
+        start = args.start or recent_start(con, args.recent, datetime.now(UTC).date())
         run(
             con,
             load_battery_config(),
-            args.start,
+            start,
             args.end,
             run_id=f"backtest-{datetime.now(UTC):%Y%m%dT%H%M%SZ}",
         )
